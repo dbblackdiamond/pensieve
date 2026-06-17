@@ -1,0 +1,75 @@
+// Package meta declares the MetadataStore port — the relational companion store
+// (Postgres) that holds processing_state and, in later phases, episodes /
+// assertions / causal_links / the enrichment substrate. It never lives in the
+// swappable ledger and never SQL-joins to it: it holds Anchors and resolves
+// through the timeline.Store port. See docs/specs/2026-06-16-anchor-freshness-contract.md §5.
+package meta
+
+import (
+	"context"
+	"time"
+
+	"github.com/dbblackdiamond/pensieve/internal/memory"
+)
+
+// StageStatus is the state of one async enrichment stage for a record.
+type StageStatus string
+
+const (
+	StatusNotStarted StageStatus = "not_started"
+	StatusPending    StageStatus = "pending"
+	StatusDone       StageStatus = "done"
+	StatusFailed     StageStatus = "failed"
+)
+
+// Stage names an async enrichment stage tracked by processing_state.
+type Stage string
+
+const (
+	StageVector        Stage = "vector"
+	StageConsolidation Stage = "consolidation"
+)
+
+// Priority is the minimal write-time enrichment priority (design §15.1).
+const (
+	PriorityNormal = "normal"
+	PriorityUrgent = "urgent_enrichment"
+	PrioritySkip   = "skip_enrichment_for_now"
+)
+
+// ProcessingState is the operational control-plane row for one timeline record
+// (design §14.2), keyed by its Anchor.
+type ProcessingState struct {
+	Anchor              memory.Anchor
+	VectorStatus        StageStatus
+	ConsolidationStatus StageStatus
+	Priority            string
+	ReinforcementCount  int
+	LastError           string
+	UpdatedAt           time.Time
+}
+
+// Store is the MetadataStore port.
+type Store interface {
+	// InitProcessing creates the processing_state row for a freshly-ingested
+	// record (vector=pending, consolidation=not_started). It is an upsert: safe to
+	// repeat (ledger-first ingest may retry it).
+	InitProcessing(ctx context.Context, anchor memory.Anchor, priority string) error
+
+	// GetProcessingState returns the state for each supplied anchor that exists,
+	// keyed by anchor (a single batch read — never N+1).
+	GetProcessingState(ctx context.Context, anchors []memory.Anchor) (map[memory.Anchor]ProcessingState, error)
+
+	// SetStageStatus records the outcome of an async stage for a record (errMsg is
+	// stored only when status is failed).
+	SetStageStatus(ctx context.Context, anchor memory.Anchor, stage Stage, status StageStatus, errMsg string) error
+
+	// OldestPending returns the timestamp of the oldest record still pending the
+	// given stage, and whether any such record exists. Backs the enrichment-lag
+	// gauge and reconciliation.
+	OldestPending(ctx context.Context, stage Stage) (oldest time.Time, any bool, err error)
+
+	// ListPending returns up to limit anchors still pending the given stage,
+	// oldest first. Backs reconciliation/backfill.
+	ListPending(ctx context.Context, stage Stage, limit int) ([]memory.Anchor, error)
+}

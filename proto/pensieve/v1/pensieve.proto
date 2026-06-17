@@ -1,0 +1,71 @@
+syntax = "proto3";
+
+package pensieve.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/dbblackdiamond/pensieve/internal/genproto/pensievev1;pensievev1";
+
+// Anchor is the universal pointer into the timeline (record id + microsecond
+// timestamp). Mirrors internal/memory.Anchor on the wire.
+message Anchor {
+  string record_id = 1;
+  int64 ts_micros = 2;
+}
+
+// Record is a timeline record projected to the wire.
+message Record {
+  Anchor anchor = 1;
+  string participant_id = 2;
+  string conversation_id = 3;
+  string turn_id = 4;
+  string record_type = 5;
+  string role = 6;
+  string content = 7;
+  string summary = 8;
+  google.protobuf.Timestamp timestamp_start = 9;
+}
+
+message IngestRequest {
+  string participant_id = 1;
+  string conversation_id = 2;
+  string role = 3;
+  string content = 4;
+  string idempotency_key = 5;
+  string priority = 6;
+}
+
+message IngestResponse {
+  Anchor anchor = 1;
+}
+
+message ReplayRequest {
+  string participant_id = 1;
+  string conversation_id = 2;
+  google.protobuf.Timestamp from = 3; // optional; unset = unbounded
+  google.protobuf.Timestamp to = 4;   // optional; unset = unbounded
+}
+
+message WindowRequest {
+  string participant_id = 1;
+  google.protobuf.Timestamp from = 2;
+  google.protobuf.Timestamp to = 3;
+}
+
+message LatestRequest {
+  string participant_id = 1;
+  int32 n = 2;
+}
+
+message RecordsResponse {
+  repeated Record records = 1;
+}
+
+// Memory is Pensieve's Phase-1 ingest + replay surface. Retrieval primitives and
+// enrichment land in later phases.
+service Memory {
+  rpc Ingest(IngestRequest) returns (IngestResponse);
+  rpc Replay(ReplayRequest) returns (RecordsResponse);
+  rpc Window(WindowRequest) returns (RecordsResponse);
+  rpc Latest(LatestRequest) returns (RecordsResponse);
+}
