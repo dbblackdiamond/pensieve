@@ -1,0 +1,80 @@
+package cli
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"strings"
+)
+
+// loadEnvFile reads a KEY=VALUE env file and sets each variable in the process
+// environment unless it is already set (explicit env wins over the file). Blank
+// lines and `#` comments are ignored. A missing path is not an error only when
+// allowMissing is true.
+func loadEnvFile(path string, allowMissing bool) error {
+	f, err := os.Open(path)
+	if err != nil {
+		if allowMissing && os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("open config %q: %w", path, err)
+	}
+	defer func() { _ = f.Close() }()
+
+	scanner := bufio.NewScanner(f)
+	for line := 1; scanner.Scan(); line++ {
+		text := strings.TrimSpace(scanner.Text())
+		if text == "" || strings.HasPrefix(text, "#") {
+			continue
+		}
+		key, val, ok := strings.Cut(text, "=")
+		if !ok {
+			return fmt.Errorf("config %q line %d: not KEY=VALUE: %q", path, line, text)
+		}
+		key = strings.TrimSpace(key)
+		val = strings.Trim(strings.TrimSpace(val), `"'`)
+		if key == "" {
+			return fmt.Errorf("config %q line %d: empty key", path, line)
+		}
+		if _, set := os.LookupEnv(key); !set {
+			if err := os.Setenv(key, val); err != nil {
+				return err
+			}
+		}
+	}
+	return scanner.Err()
+}
+
+// Config holds the PENSIEVE_-prefixed runtime configuration. Values are loaded
+// from the process environment (the makefile auto-includes .env / configs/*.env).
+type Config struct {
+	// GRPCAddr is the listen address for the gRPC server (PENSIEVE_GRPC_ADDR).
+	GRPCAddr string
+	// HTTPAddr is the listen address for the REST/health server (PENSIEVE_HTTP_ADDR).
+	HTTPAddr string
+	// LogLevel is the slog level name: debug|info|warn|error (PENSIEVE_LOG_LEVEL).
+	LogLevel string
+	// PostgresConnStr is the TimescaleDB / MetadataStore DSN (PENSIEVE_POSTGRES_CONNSTR).
+	PostgresConnStr string
+	// QuestDBConnStr is the QuestDB PG-wire DSN (PENSIEVE_QUESTDB_CONNSTR).
+	QuestDBConnStr string
+}
+
+// LoadConfig builds a Config from the environment, applying defaults for the
+// local run mode (no external dependencies required).
+func LoadConfig() *Config {
+	return &Config{
+		GRPCAddr:        envOr("PENSIEVE_GRPC_ADDR", ":9001"),
+		HTTPAddr:        envOr("PENSIEVE_HTTP_ADDR", ":9002"),
+		LogLevel:        envOr("PENSIEVE_LOG_LEVEL", "info"),
+		PostgresConnStr: os.Getenv("PENSIEVE_POSTGRES_CONNSTR"),
+		QuestDBConnStr:  os.Getenv("PENSIEVE_QUESTDB_CONNSTR"),
+	}
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
