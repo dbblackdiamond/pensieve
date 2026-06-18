@@ -37,6 +37,7 @@ func (s *Store) InitProcessing(ctx context.Context, anchor memory.Anchor, priori
 	s.rows[anchor] = meta.ProcessingState{
 		Anchor:              anchor,
 		VectorStatus:        meta.StatusPending,
+		EpisodeStatus:       meta.StatusPending,
 		ConsolidationStatus: meta.StatusNotStarted,
 		Priority:            priority,
 		UpdatedAt:           s.clock().UTC(),
@@ -74,6 +75,8 @@ func (s *Store) SetStageStatus(ctx context.Context, anchor memory.Anchor, stage 
 	switch stage {
 	case meta.StageVector:
 		ps.VectorStatus = status
+	case meta.StageEpisode:
+		ps.EpisodeStatus = status
 	case meta.StageConsolidation:
 		ps.ConsolidationStatus = status
 	}
@@ -136,8 +139,12 @@ func (s *Store) ListPending(ctx context.Context, stage meta.Stage, limit int) ([
 }
 
 func statusFor(ps meta.ProcessingState, stage meta.Stage) meta.StageStatus {
-	if stage == meta.StageConsolidation {
+	switch stage {
+	case meta.StageEpisode:
+		return ps.EpisodeStatus
+	case meta.StageConsolidation:
 		return ps.ConsolidationStatus
+	default:
+		return ps.VectorStatus
 	}
-	return ps.VectorStatus
 }

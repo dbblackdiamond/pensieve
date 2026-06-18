@@ -31,11 +31,18 @@ type lagSource interface {
 // it: reportLag selects on ctx.Done and returns immediately on cancellation.
 const lagInterval = 10 * time.Second
 
+// daemon is the small interface the async enrichment daemons (episoded, embedd)
+// satisfy. Run blocks until ctx is cancelled (returning nil) or it fails.
+type daemon interface {
+	Run(ctx context.Context) error
+}
+
 // serve runs the gRPC (:9001) and REST (:9002) servers — with the memory API
-// registered — until a termination signal arrives or either server fails. If lag
-// is non-nil, it also runs a periodic enrichment-lag reporter. The first error
-// cancels the others and is returned after all have stopped.
-func serve(cfg *Config, memorySvc *memoryapi.Service, lag lagSource) error {
+// registered — plus any async enrichment daemons, until a termination signal
+// arrives or any of them fails. If lag is non-nil, it also runs a periodic
+// enrichment-lag reporter. The first error cancels the others and is returned
+// after all have stopped.
+func serve(cfg *Config, memorySvc *memoryapi.Service, lag lagSource, daemons ...daemon) error {
 	log := logging.Logger()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -47,10 +54,17 @@ func serve(cfg *Config, memorySvc *memoryapi.Service, lag lagSource) error {
 	}
 
 	var wg sync.WaitGroup
-	errc := make(chan error, len(servers))
+	errc := make(chan error, len(servers)+len(daemons))
 	for _, s := range servers {
 		wg.Go(func() {
 			if err := s.Serve(ctx); err != nil {
+				errc <- err
+			}
+		})
+	}
+	for _, d := range daemons {
+		wg.Go(func() {
+			if err := d.Run(ctx); err != nil {
 				errc <- err
 			}
 		})

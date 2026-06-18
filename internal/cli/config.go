@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // loadEnvFile reads a KEY=VALUE env file and sets each variable in the process
@@ -58,18 +60,44 @@ type Config struct {
 	PostgresConnStr string
 	// QuestDBConnStr is the QuestDB PG-wire DSN (PENSIEVE_QUESTDB_CONNSTR).
 	QuestDBConnStr string
+	// EmbeddingDim is the embedding vector dimension (PENSIEVE_EMBEDDING_DIM).
+	EmbeddingDim int
+	// EpisodeIdleTimeout is the inactivity threshold that both starts a new
+	// episode on a temporal gap and makes an open episode soft-closable
+	// (PENSIEVE_EPISODE_IDLE_TIMEOUT, a Go duration string).
+	EpisodeIdleTimeout time.Duration
 }
 
 // LoadConfig builds a Config from the environment, applying defaults for the
 // local run mode (no external dependencies required).
 func LoadConfig() *Config {
 	return &Config{
-		GRPCAddr:        envOr("PENSIEVE_GRPC_ADDR", ":9001"),
-		HTTPAddr:        envOr("PENSIEVE_HTTP_ADDR", ":9002"),
-		LogLevel:        envOr("PENSIEVE_LOG_LEVEL", "info"),
-		PostgresConnStr: os.Getenv("PENSIEVE_POSTGRES_CONNSTR"),
-		QuestDBConnStr:  os.Getenv("PENSIEVE_QUESTDB_CONNSTR"),
+		GRPCAddr:           envOr("PENSIEVE_GRPC_ADDR", ":9001"),
+		HTTPAddr:           envOr("PENSIEVE_HTTP_ADDR", ":9002"),
+		LogLevel:           envOr("PENSIEVE_LOG_LEVEL", "info"),
+		PostgresConnStr:    os.Getenv("PENSIEVE_POSTGRES_CONNSTR"),
+		QuestDBConnStr:     os.Getenv("PENSIEVE_QUESTDB_CONNSTR"),
+		EmbeddingDim:       envInt("PENSIEVE_EMBEDDING_DIM", 384),
+		EpisodeIdleTimeout: envDuration("PENSIEVE_EPISODE_IDLE_TIMEOUT", 30*time.Minute),
 	}
+}
+
+func envInt(key string, def int) int {
+	if v := os.Getenv(key); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return def
+}
+
+func envDuration(key string, def time.Duration) time.Duration {
+	if v := os.Getenv(key); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			return d
+		}
+	}
+	return def
 }
 
 func envOr(key, def string) string {

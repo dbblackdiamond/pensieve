@@ -27,6 +27,7 @@ type Stage string
 
 const (
 	StageVector        Stage = "vector"
+	StageEpisode       Stage = "episode"
 	StageConsolidation Stage = "consolidation"
 )
 
@@ -42,6 +43,7 @@ const (
 type ProcessingState struct {
 	Anchor              memory.Anchor
 	VectorStatus        StageStatus
+	EpisodeStatus       StageStatus
 	ConsolidationStatus StageStatus
 	Priority            string
 	ReinforcementCount  int

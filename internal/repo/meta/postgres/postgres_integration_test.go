@@ -17,12 +17,14 @@ func TestPostgresMetaContract(t *testing.T) {
 	pool := pgtc.StartPgvector(t) // a plain Postgres instance
 	ctx := context.Background()
 
-	up, err := migrations.FS.ReadFile("001_metadata.up.sql")
-	if err != nil {
-		t.Fatalf("read migration: %v", err)
-	}
-	if _, err := pool.Exec(ctx, string(up)); err != nil {
-		t.Fatalf("apply migration: %v", err)
+	for _, name := range []string{"001_metadata.up.sql", "002_episodes_semantic.up.sql"} {
+		up, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read migration %s: %v", name, err)
+		}
+		if _, err := pool.Exec(ctx, string(up)); err != nil {
+			t.Fatalf("apply migration %s: %v", name, err)
+		}
 	}
 
 	metatest.RunSuite(t, func(t *testing.T) meta.Store {

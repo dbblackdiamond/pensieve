@@ -71,7 +71,9 @@ func StartQuestDB(t *testing.T) *pgxpool.Pool {
 		},
 		WaitingFor: wait.ForListeningPort("8812/tcp").WithStartupTimeout(startupTimeout),
 	}, "8812", func(host, port string) string {
-		return fmt.Sprintf("postgres://admin:quest@%s:%s/qdb?sslmode=disable", host, port)
+		// QuestDB has a single fixed database and ignores the connection-string DB
+		// name; `pensieve` is used for parity with the other adapters' DSNs.
+		return fmt.Sprintf("postgres://admin:quest@%s:%s/pensieve?sslmode=disable", host, port)
 	}, func(cfg *pgxpool.Config) {
 		cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
 	})

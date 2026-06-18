@@ -6,10 +6,16 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/dbblackdiamond/pensieve/internal/embedd"
+	"github.com/dbblackdiamond/pensieve/internal/embedd/embedder/stub"
+	"github.com/dbblackdiamond/pensieve/internal/episoded"
+	"github.com/dbblackdiamond/pensieve/internal/episoded/detector/rules"
 	"github.com/dbblackdiamond/pensieve/internal/ingestd"
 	"github.com/dbblackdiamond/pensieve/internal/memoryapi"
 	"github.com/dbblackdiamond/pensieve/internal/queue/memq"
+	episodepg "github.com/dbblackdiamond/pensieve/internal/repo/episode/postgres"
 	metapg "github.com/dbblackdiamond/pensieve/internal/repo/meta/postgres"
+	"github.com/dbblackdiamond/pensieve/internal/repo/semantic/pgvector"
 	"github.com/dbblackdiamond/pensieve/internal/repo/timeline/timescaledb"
 	"github.com/dbblackdiamond/pensieve/pkg/logging"
 )
@@ -45,10 +51,25 @@ func runDev() error {
 		return fmt.Errorf("dev: bootstrap ledger: %w", err)
 	}
 	procStore := metapg.New(pool)
+	episodeStore := episodepg.New(pool)
+	semanticStore := pgvector.New(pool)
 	q := memq.New()
+	embedder := stub.New(cfg.EmbeddingDim)
 
 	ingest := ingestd.New(ingestd.Config{Ledger: ledger, Processing: procStore, Queue: q})
 	svc := memoryapi.New(ingest, ledger)
 
-	return serve(cfg, svc, procStore)
+	// Async enrichment daemons consume the in-memory consumer-group queue. (The
+	// Redpanda queue adapter is carried forward; memq runs both groups in-process.)
+	// The embedder is the deterministic stub for now; the real model is wired when
+	// the embedding service lands (the Embedder port makes it a drop-in swap).
+	episodes := episoded.New(episoded.Config{
+		Consumer: q, Resolver: ledger, Ledger: ledger, Episodes: episodeStore,
+		Proc: procStore, Detector: rules.New(), IdleTimeout: cfg.EpisodeIdleTimeout,
+	})
+	embeds := embedd.New(embedd.Config{
+		Consumer: q, Resolver: ledger, Embedder: embedder, Store: semanticStore, Proc: procStore,
+	})
+
+	return serve(cfg, svc, procStore, episodes, embeds)
 }
