@@ -60,8 +60,19 @@ type Config struct {
 	PostgresConnStr string
 	// QuestDBConnStr is the QuestDB PG-wire DSN (PENSIEVE_QUESTDB_CONNSTR).
 	QuestDBConnStr string
-	// EmbeddingDim is the embedding vector dimension (PENSIEVE_EMBEDDING_DIM).
+	// EmbeddingDim is the stub embedder vector dimension (PENSIEVE_EMBEDDING_DIM).
 	EmbeddingDim int
+	// EmbeddingAddr is the embedding-service gRPC endpoint
+	// (PENSIEVE_EMBEDDING_ADDR). When set (dev mode), the real embedding service is
+	// used; when empty, the deterministic stub embedder is used.
+	EmbeddingAddr string
+	// EmbeddingModel is the embedding model to request (PENSIEVE_EMBEDDING_MODEL).
+	// Empty means use the service's advertised default model.
+	EmbeddingModel string
+	// EmbeddingInsecure uses a plaintext gRPC connection to the embedding service
+	// (PENSIEVE_EMBEDDING_INSECURE, default true). Set to false to use TLS when the
+	// service is reached across a network boundary (staging/prod).
+	EmbeddingInsecure bool
 	// EpisodeIdleTimeout is the inactivity threshold that both starts a new
 	// episode on a temporal gap and makes an open episode soft-closable
 	// (PENSIEVE_EPISODE_IDLE_TIMEOUT, a Go duration string).
@@ -78,8 +89,20 @@ func LoadConfig() *Config {
 		PostgresConnStr:    os.Getenv("PENSIEVE_POSTGRES_CONNSTR"),
 		QuestDBConnStr:     os.Getenv("PENSIEVE_QUESTDB_CONNSTR"),
 		EmbeddingDim:       envInt("PENSIEVE_EMBEDDING_DIM", 384),
+		EmbeddingAddr:      os.Getenv("PENSIEVE_EMBEDDING_ADDR"),
+		EmbeddingModel:     os.Getenv("PENSIEVE_EMBEDDING_MODEL"),
+		EmbeddingInsecure:  envBool("PENSIEVE_EMBEDDING_INSECURE", true),
 		EpisodeIdleTimeout: envDuration("PENSIEVE_EPISODE_IDLE_TIMEOUT", 30*time.Minute),
 	}
+}
+
+func envBool(key string, def bool) bool {
+	if v := os.Getenv(key); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			return b
+		}
+	}
+	return def
 }
 
 func envInt(key string, def int) int {
