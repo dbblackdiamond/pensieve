@@ -2,11 +2,18 @@ package cli
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/credentials/insecure"
+
+	embeddingpb "example.com/embedding/v1alpha1"
 
 	"github.com/dbblackdiamond/pensieve/internal/embedd"
+	"github.com/dbblackdiamond/pensieve/internal/embedd/embedder/embeddingsvc"
 	"github.com/dbblackdiamond/pensieve/internal/embedd/embedder/stub"
 	"github.com/dbblackdiamond/pensieve/internal/episoded"
 	"github.com/dbblackdiamond/pensieve/internal/episoded/detector/rules"
@@ -54,15 +61,18 @@ func runDev() error {
 	episodeStore := episodepg.New(pool)
 	semanticStore := pgvector.New(pool)
 	q := memq.New()
-	embedder := stub.New(cfg.EmbeddingDim)
+
+	embedder, embClose, err := newEmbedder(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer embClose()
 
 	ingest := ingestd.New(ingestd.Config{Ledger: ledger, Processing: procStore, Queue: q})
 	svc := memoryapi.New(ingest, ledger)
 
 	// Async enrichment daemons consume the in-memory consumer-group queue. (The
 	// Redpanda queue adapter is carried forward; memq runs both groups in-process.)
-	// The embedder is the deterministic stub for now; the real model is wired when
-	// the embedding service lands (the Embedder port makes it a drop-in swap).
 	episodes := episoded.New(episoded.Config{
 		Consumer: q, Resolver: ledger, Ledger: ledger, Episodes: episodeStore,
 		Proc: procStore, Detector: rules.New(), IdleTimeout: cfg.EpisodeIdleTimeout,
@@ -72,4 +82,36 @@ func runDev() error {
 	})
 
 	return serve(cfg, svc, procStore, episodes, embeds)
+}
+
+// newEmbedder selects the embedding backend: the real embedding service when
+// PENSIEVE_EMBEDDING_ADDR is set, otherwise the deterministic stub (which keeps the
+// dev path runnable without the service). The returned close func releases any
+// gRPC connection.
+func newEmbedder(ctx context.Context, cfg *Config) (embedd.Embedder, func(), error) {
+	log := logging.Logger()
+	if cfg.EmbeddingAddr == "" {
+		log.Info("embedder: stub (PENSIEVE_EMBEDDING_ADDR unset)", "dim", cfg.EmbeddingDim)
+		return stub.New(cfg.EmbeddingDim), func() {}, nil
+	}
+	// TLS uses the hostname in EmbeddingAddr as the server name. TODO: add a
+	// ServerName / custom-CA override when the endpoint is an IP or LB name that
+	// doesn't match the certificate, or when mutual TLS is required.
+	creds := credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12})
+	if cfg.EmbeddingInsecure {
+		creds = insecure.NewCredentials()
+	}
+	// grpc.NewClient is non-blocking: a bad address/options errors here, but a
+	// connection failure surfaces on the first RPC (the ListModels call in New).
+	conn, err := grpc.NewClient(cfg.EmbeddingAddr, grpc.WithTransportCredentials(creds))
+	if err != nil {
+		return nil, nil, fmt.Errorf("dev: configure embedding client %q: %w", cfg.EmbeddingAddr, err)
+	}
+	e, err := embeddingsvc.New(ctx, embeddingpb.NewEmbeddingClient(conn), cfg.EmbeddingModel)
+	if err != nil {
+		_ = conn.Close()
+		return nil, nil, fmt.Errorf("dev: embedding service: %w", err)
+	}
+	log.Info("embedder: embedding service", "addr", cfg.EmbeddingAddr, "model", e.ModelVersion())
+	return e, func() { _ = conn.Close() }, nil
 }
