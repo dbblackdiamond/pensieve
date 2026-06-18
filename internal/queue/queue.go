@@ -20,3 +20,15 @@ type EnrichmentTask struct {
 type Queue interface {
 	Enqueue(ctx context.Context, task EnrichmentTask) error
 }
+
+// Consumer is the inbound port async enrichment daemons use to pull work. The
+// stream is fan-out by consumer GROUP: every group sees every published task
+// (its own cursor), so episoded and embedd each process every record
+// independently — mirroring Kafka/Redpanda consumer-group semantics, which the
+// redpanda adapter implements natively.
+type Consumer interface {
+	// Consume blocks until at least one task is available for the group or ctx is
+	// cancelled, then returns up to max tasks (oldest first) and advances the
+	// group's cursor. On ctx cancellation it returns ctx.Err().
+	Consume(ctx context.Context, group string, max int) ([]EnrichmentTask, error)
+}

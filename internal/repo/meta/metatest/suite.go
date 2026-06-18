@@ -21,6 +21,35 @@ func RunSuite(t *testing.T, newStore func(t *testing.T) meta.Store) {
 	t.Run("SetStageStatus", func(t *testing.T) { testSetStageStatus(t, newStore(t)) })
 	t.Run("OldestPending", func(t *testing.T) { testOldestPending(t, newStore(t)) })
 	t.Run("ListPending", func(t *testing.T) { testListPending(t, newStore(t)) })
+	t.Run("EpisodeStageIsIndependent", func(t *testing.T) { testEpisodeStage(t, newStore(t)) })
+}
+
+// testEpisodeStage verifies the episode stage is tracked independently of vector:
+// advancing one does not move the other, and per-stage pending queries are scoped.
+func testEpisodeStage(t *testing.T, s meta.Store) {
+	ctx := context.Background()
+	a := anchorAt(0)
+	mustInit(t, s, a)
+
+	// Complete the episode stage; vector stays pending.
+	if err := s.SetStageStatus(ctx, a, meta.StageEpisode, meta.StatusDone, ""); err != nil {
+		t.Fatalf("set episode done: %v", err)
+	}
+	got := mustGet(t, s, []memory.Anchor{a})
+	if got[a].EpisodeStatus != meta.StatusDone || got[a].VectorStatus != meta.StatusPending {
+		t.Fatalf("stages not independent: %+v", got[a])
+	}
+	// Episode stage has nothing pending; vector still does.
+	if _, any, _ := s.OldestPending(ctx, meta.StageEpisode); any {
+		t.Fatal("episode stage reports pending after done")
+	}
+	if _, any, _ := s.OldestPending(ctx, meta.StageVector); !any {
+		t.Fatal("vector stage should still be pending")
+	}
+	pending, _ := s.ListPending(ctx, meta.StageEpisode, 10)
+	if len(pending) != 0 {
+		t.Fatalf("episode ListPending = %d, want 0", len(pending))
+	}
 }
 
 func testInitIdempotent(t *testing.T, s meta.Store) {
@@ -48,7 +77,8 @@ func testGetBatch(t *testing.T, s meta.Store) {
 	if len(got) != 2 {
 		t.Fatalf("get returned %d states, want 2 (missing omitted)", len(got))
 	}
-	if got[a0].VectorStatus != meta.StatusPending || got[a0].ConsolidationStatus != meta.StatusNotStarted {
+	if got[a0].VectorStatus != meta.StatusPending || got[a0].EpisodeStatus != meta.StatusPending ||
+		got[a0].ConsolidationStatus != meta.StatusNotStarted {
 		t.Fatalf("init defaults wrong: %+v", got[a0])
 	}
 	if _, ok := got[missing]; ok {

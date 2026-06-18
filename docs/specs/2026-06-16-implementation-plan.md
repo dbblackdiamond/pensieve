@@ -364,18 +364,36 @@ the `TimelineStore` contract suite is the gate any future ledger backend must cl
   and "what did I just say?" falls back to a direct timeline read (which is synchronous and complete)
   rather than silently returning an incomplete episode or empty semantic hit.
 
-**Beads (MVP = P2-1..P2-8; external ANN scale-out = P2-9..P2-12, sequenced after MVP):**
-P2-1 migration 002 (episodes + `+∞` end_time sentinel + open-episode status + pgvector +
-embedding_model_version) · P2-2 EpisodeStore + soft-close watermark (mem/sqlite/postgres) · P2-3 episoded
-rules-first streaming detector + tests on boundary signals · P2-4 **shared `SemanticStore` contract suite**
-+ mem (local) + pgvector (default) adapters · P2-5 embedd daemon + stub embedder + model-version stamping ·
-P2-6 semantic_to_timeline / semantic_to_episode (conversation-scoped derived membership) + tests ·
-P2-7 freshness/read-your-writes contract + incomplete-tail test · P2-8 redpanda queue adapter + dev wiring
-(`cli/dev.go`).
-**External ANN `MemoryVector` schema:** P2-9 `MemoryVector` message + RPCs
+**Beads (MVP = P2-1..P2-8; external ANN scale-out = P2-9..P2-12, sequenced after MVP). Status as of 2026-06-17:
+✅ done · ⏳ deferred/carried-forward. Reviewed production-ready (two review rounds, verdict READY); see
+`docs/specs/2026-06-17-phase-2-episodes-semantic.md`.**
+P2-1 ✅ migration 002 (episodes + `+∞` `memory.MaxTime` sentinel + open-episode status + `last_activity` +
+pgvector `semantic_vectors` + `embedding_model_version` + `processing_state.episode_status`; `meta.StageEpisode`)
+· P2-2 ✅ `EpisodeStore` + `episodetest` suite + soft-close watermark (mem + postgres; **sqlite ⏳ deferred** —
+mem covers local) · P2-3 ✅ episoded rules-first streaming detector + `BoundaryDetector` (conversation-start /
+temporal-gap / explicit-marker) + per-signal tests + idempotency + synthetic-skip · P2-4 ✅ shared
+`SemanticStore` contract suite (`semantictest`) + mem (local) + pgvector (default) adapters · P2-5 ✅ embedd
+daemon + stub feature-hashing embedder + model-version stamping + idempotency · P2-6 ✅ semantic_to_timeline /
+semantic_to_episode (conversation-scoped derived membership) + end-to-end + conversation-scoping regression
+tests · P2-7 ✅ freshness types (`FieldState`/typed absence/`ProjectionFreshness`) + read-your-writes
+incomplete-tail test · P2-8 ◑ queue consumer-group fan-out (`queue.Consumer` + `memq` broker) + daemons wired
+in `cli/{local,dev}.go`; **redpanda adapter ⏳ carried forward** (memq runs both groups in-process; kafka-client
+dep deferred until a multi-process queue is needed).
+**External ANN `MemoryVector` schema ⏳ deferred (sequenced after MVP):** P2-9 `MemoryVector` message + RPCs
 in the vector service's API · P2-10 vector-service reader/writer + filter whitelist (time/participant/
-conversation) · P2-11 vector-service gRPC wiring · P2-12 pensieve `SemanticStore` adapter
-+ contract suite + recluster-on-reembed pass.
+conversation) · P2-11 vector-service gRPC wiring · P2-12 pensieve `SemanticStore` adapter + contract suite + recluster-on-reembed pass.
+
+**Carried forward:** redpanda queue adapter (P2-8); sqlite `EpisodeStore`/`SemanticStore` adapters; ANN index
+(fixed-dim pgvector column + ivfflat/hnsw) — MVP uses exact KNN; real embedding model in `make dev` (stub for
+now; `Embedder` port makes it a drop-in swap); external ANN `MemoryVector` scale-out (P2-9..P2-12); exposing the
+semantic retrieval read paths over gRPC/REST (Phase 5 bounded/cursored primitive API).
+
+**Phase exit ✅ met:** ingest a multi-topic conversation; episodes detected with provisional boundaries; a
+semantic query returns `Anchor`/episode pointers that replay in order (conversation-scoped); a read of the
+just-ingested tail is complete and marked low-freshness (`AbsentPending`) for not-yet-enriched fields — green
+in `make local`; `make dev` wiring (TimescaleDB ledger + Postgres episodes + pgvector + daemons) in place and
+unit/integration-verified per adapter. Live smoke: ingest two turns over REST → episoded creates an episode +
+`episode_start` marker (visible in `/v1/latest`); embedd projects vectors.
 
 **Phase exit (MVP):** ingest a multi-topic conversation; episodes are detected with provisional
 boundaries; a semantic query returns `Anchor`/episode pointers that replay in order; a read of the
