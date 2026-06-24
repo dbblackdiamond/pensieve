@@ -28,6 +28,8 @@ type Stage string
 const (
 	StageVector        Stage = "vector"
 	StageEpisode       Stage = "episode"
+	StageExtraction    Stage = "extraction" // enrichd: entity/claim/relation extraction (Phase 3)
+	StageGraphSync     Stage = "graph_sync" // graphd consumes graph_sync_events (Phase 4); enrichd leaves it pending
 	StageConsolidation Stage = "consolidation"
 )
 
@@ -44,6 +46,8 @@ type ProcessingState struct {
 	Anchor              memory.Anchor
 	VectorStatus        StageStatus
 	EpisodeStatus       StageStatus
+	ExtractionStatus    StageStatus
+	GraphSyncStatus     StageStatus
 	ConsolidationStatus StageStatus
 	Priority            string
 	ReinforcementCount  int

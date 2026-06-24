@@ -55,8 +55,9 @@ func (s *Store) GetProcessingState(ctx context.Context, anchors []memory.Anchor)
 		args = append(args, a.RecordID.String(), a.TSMicros)
 	}
 	q := fmt.Sprintf(`
-		SELECT timeline_record_id, ts_micros, vector_status, episode_status, consolidation_status,
-		       processing_priority, retrieval_reinforcement_count, last_error, updated_at
+		SELECT timeline_record_id, ts_micros, vector_status, episode_status, extraction_status,
+		       graph_sync_status, consolidation_status, processing_priority,
+		       retrieval_reinforcement_count, last_error, updated_at
 		FROM processing_state
 		WHERE (timeline_record_id, ts_micros) IN (%s)`, b.String())
 	rows, err := s.pool.Query(ctx, q, args...)
@@ -150,15 +151,15 @@ func (s *Store) ListPending(ctx context.Context, stage meta.Stage, limit int) ([
 
 func scanState(row pgx.Row) (meta.ProcessingState, memory.Anchor, error) {
 	var (
-		idStr          string
-		micros         int64
-		vec, epi, cons string
-		priority       string
-		reinforce      int
-		lastErr        *string
-		updatedAt      time.Time
+		idStr                          string
+		micros                         int64
+		vec, epi, extract, gsync, cons string
+		priority                       string
+		reinforce                      int
+		lastErr                        *string
+		updatedAt                      time.Time
 	)
-	if err := row.Scan(&idStr, &micros, &vec, &epi, &cons, &priority, &reinforce, &lastErr, &updatedAt); err != nil {
+	if err := row.Scan(&idStr, &micros, &vec, &epi, &extract, &gsync, &cons, &priority, &reinforce, &lastErr, &updatedAt); err != nil {
 		return meta.ProcessingState{}, memory.Anchor{}, err
 	}
 	anchor, err := anchorFromText(idStr, micros)
@@ -169,6 +170,8 @@ func scanState(row pgx.Row) (meta.ProcessingState, memory.Anchor, error) {
 		Anchor:              anchor,
 		VectorStatus:        meta.StageStatus(vec),
 		EpisodeStatus:       meta.StageStatus(epi),
+		ExtractionStatus:    meta.StageStatus(extract),
+		GraphSyncStatus:     meta.StageStatus(gsync),
 		ConsolidationStatus: meta.StageStatus(cons),
 		Priority:            priority,
 		ReinforcementCount:  reinforce,
@@ -186,6 +189,10 @@ func statusColumn(stage meta.Stage) (string, error) {
 		return "vector_status", nil
 	case meta.StageEpisode:
 		return "episode_status", nil
+	case meta.StageExtraction:
+		return "extraction_status", nil
+	case meta.StageGraphSync:
+		return "graph_sync_status", nil
 	case meta.StageConsolidation:
 		return "consolidation_status", nil
 	default:

@@ -3,11 +3,14 @@ package cli
 import (
 	"github.com/dbblackdiamond/pensieve/internal/embedd"
 	"github.com/dbblackdiamond/pensieve/internal/embedd/embedder/stub"
+	"github.com/dbblackdiamond/pensieve/internal/enrichd"
+	extractstub "github.com/dbblackdiamond/pensieve/internal/enrichd/extractor/stub"
 	"github.com/dbblackdiamond/pensieve/internal/episoded"
 	"github.com/dbblackdiamond/pensieve/internal/episoded/detector/rules"
 	"github.com/dbblackdiamond/pensieve/internal/ingestd"
 	"github.com/dbblackdiamond/pensieve/internal/memoryapi"
 	"github.com/dbblackdiamond/pensieve/internal/queue/memq"
+	enmem "github.com/dbblackdiamond/pensieve/internal/repo/enrichment/mem"
 	epmem "github.com/dbblackdiamond/pensieve/internal/repo/episode/mem"
 	memmeta "github.com/dbblackdiamond/pensieve/internal/repo/meta/mem"
 	memsem "github.com/dbblackdiamond/pensieve/internal/repo/semantic/mem"
@@ -29,6 +32,7 @@ func runLocal() error {
 	procStore := memmeta.New()
 	episodeStore := epmem.New()
 	semanticStore := memsem.New()
+	enrichStore := enmem.New(procStore)
 	q := memq.New()
 	embedder := stub.New(cfg.EmbeddingDim)
 
@@ -42,6 +46,9 @@ func runLocal() error {
 	embeds := embedd.New(embedd.Config{
 		Consumer: q, Resolver: ledger, Embedder: embedder, Store: semanticStore, Proc: procStore,
 	})
+	enrichers := enrichd.New(enrichd.Config{
+		Consumer: q, Resolver: ledger, Extractor: extractstub.New(), Store: enrichStore,
+	})
 
-	return serve(cfg, svc, procStore, episodes, embeds)
+	return serve(cfg, svc, procStore, episodes, embeds, enrichers)
 }

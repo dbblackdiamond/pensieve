@@ -15,11 +15,14 @@ import (
 	"github.com/dbblackdiamond/pensieve/internal/embedd"
 	"github.com/dbblackdiamond/pensieve/internal/embedd/embedder/embeddingsvc"
 	"github.com/dbblackdiamond/pensieve/internal/embedd/embedder/stub"
+	"github.com/dbblackdiamond/pensieve/internal/enrichd"
+	extractstub "github.com/dbblackdiamond/pensieve/internal/enrichd/extractor/stub"
 	"github.com/dbblackdiamond/pensieve/internal/episoded"
 	"github.com/dbblackdiamond/pensieve/internal/episoded/detector/rules"
 	"github.com/dbblackdiamond/pensieve/internal/ingestd"
 	"github.com/dbblackdiamond/pensieve/internal/memoryapi"
 	"github.com/dbblackdiamond/pensieve/internal/queue/memq"
+	enpg "github.com/dbblackdiamond/pensieve/internal/repo/enrichment/postgres"
 	episodepg "github.com/dbblackdiamond/pensieve/internal/repo/episode/postgres"
 	metapg "github.com/dbblackdiamond/pensieve/internal/repo/meta/postgres"
 	"github.com/dbblackdiamond/pensieve/internal/repo/semantic/pgvector"
@@ -60,6 +63,7 @@ func runDev() error {
 	procStore := metapg.New(pool)
 	episodeStore := episodepg.New(pool)
 	semanticStore := pgvector.New(pool)
+	enrichStore := enpg.New(pool)
 	q := memq.New()
 
 	embedder, embClose, err := newEmbedder(ctx, cfg)
@@ -80,8 +84,14 @@ func runDev() error {
 	embeds := embedd.New(embedd.Config{
 		Consumer: q, Resolver: ledger, Embedder: embedder, Store: semanticStore, Proc: procStore,
 	})
+	// Phase 3: the extraction daemon. The deterministic stub extractor keeps the dev
+	// path runnable without an LLM; a real structured extractor is a drop-in behind
+	// the enrichment.Extractor port (mirrors embedd's stub-vs-service swap).
+	enrichers := enrichd.New(enrichd.Config{
+		Consumer: q, Resolver: ledger, Extractor: extractstub.New(), Store: enrichStore,
+	})
 
-	return serve(cfg, svc, procStore, episodes, embeds)
+	return serve(cfg, svc, procStore, episodes, embeds, enrichers)
 }
 
 // newEmbedder selects the embedding backend: the real embedding service when

@@ -38,6 +38,8 @@ func (s *Store) InitProcessing(ctx context.Context, anchor memory.Anchor, priori
 		Anchor:              anchor,
 		VectorStatus:        meta.StatusPending,
 		EpisodeStatus:       meta.StatusPending,
+		ExtractionStatus:    meta.StatusPending,
+		GraphSyncStatus:     meta.StatusPending,
 		ConsolidationStatus: meta.StatusNotStarted,
 		Priority:            priority,
 		UpdatedAt:           s.clock().UTC(),
@@ -77,6 +79,10 @@ func (s *Store) SetStageStatus(ctx context.Context, anchor memory.Anchor, stage 
 		ps.VectorStatus = status
 	case meta.StageEpisode:
 		ps.EpisodeStatus = status
+	case meta.StageExtraction:
+		ps.ExtractionStatus = status
+	case meta.StageGraphSync:
+		ps.GraphSyncStatus = status
 	case meta.StageConsolidation:
 		ps.ConsolidationStatus = status
 	}
@@ -142,6 +148,10 @@ func statusFor(ps meta.ProcessingState, stage meta.Stage) meta.StageStatus {
 	switch stage {
 	case meta.StageEpisode:
 		return ps.EpisodeStatus
+	case meta.StageExtraction:
+		return ps.ExtractionStatus
+	case meta.StageGraphSync:
+		return ps.GraphSyncStatus
 	case meta.StageConsolidation:
 		return ps.ConsolidationStatus
 	default:
