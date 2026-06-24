@@ -77,6 +77,20 @@ type Config struct {
 	// episode on a temporal gap and makes an open episode soft-closable
 	// (PENSIEVE_EPISODE_IDLE_TIMEOUT, a Go duration string).
 	EpisodeIdleTimeout time.Duration
+	// ExtractBaseURL is the OpenAI-compatible Chat Completions API root used by the
+	// enrichd extractor (PENSIEVE_EXTRACT_BASE_URL), e.g. http://localhost:11434/v1
+	// for Ollama or a vLLM server's /v1. When set (dev mode), the real LLM extractor
+	// is used; when empty, the deterministic stub extractor is used.
+	ExtractBaseURL string
+	// ExtractModel is the model to request (PENSIEVE_EXTRACT_MODEL), e.g.
+	// "llama3.1" or "qwen2.5:7b". Required when ExtractBaseURL is set.
+	ExtractModel string
+	// ExtractAPIKey is an optional bearer token for the extractor endpoint
+	// (PENSIEVE_EXTRACT_API_KEY). OpenAI needs one; vLLM/Ollama usually do not.
+	ExtractAPIKey string
+	// ExtractTimeout bounds a single extraction request (PENSIEVE_EXTRACT_TIMEOUT,
+	// a Go duration string; default 60s).
+	ExtractTimeout time.Duration
 }
 
 // LoadConfig builds a Config from the environment, applying defaults for the
@@ -93,6 +107,10 @@ func LoadConfig() *Config {
 		EmbeddingModel:     os.Getenv("PENSIEVE_EMBEDDING_MODEL"),
 		EmbeddingInsecure:  envBool("PENSIEVE_EMBEDDING_INSECURE", true),
 		EpisodeIdleTimeout: envDuration("PENSIEVE_EPISODE_IDLE_TIMEOUT", 30*time.Minute),
+		ExtractBaseURL:     os.Getenv("PENSIEVE_EXTRACT_BASE_URL"),
+		ExtractModel:       os.Getenv("PENSIEVE_EXTRACT_MODEL"),
+		ExtractAPIKey:      os.Getenv("PENSIEVE_EXTRACT_API_KEY"),
+		ExtractTimeout:     envDuration("PENSIEVE_EXTRACT_TIMEOUT", 60*time.Second),
 	}
 }
 

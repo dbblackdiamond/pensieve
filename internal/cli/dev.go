@@ -16,7 +16,9 @@ import (
 	"github.com/dbblackdiamond/pensieve/internal/embedd/embedder/embeddingsvc"
 	"github.com/dbblackdiamond/pensieve/internal/embedd/embedder/stub"
 	"github.com/dbblackdiamond/pensieve/internal/enrichd"
+	"github.com/dbblackdiamond/pensieve/internal/enrichd/extractor/llm"
 	extractstub "github.com/dbblackdiamond/pensieve/internal/enrichd/extractor/stub"
+	"github.com/dbblackdiamond/pensieve/internal/enrichment"
 	"github.com/dbblackdiamond/pensieve/internal/episoded"
 	"github.com/dbblackdiamond/pensieve/internal/episoded/detector/rules"
 	"github.com/dbblackdiamond/pensieve/internal/ingestd"
@@ -84,11 +86,11 @@ func runDev() error {
 	embeds := embedd.New(embedd.Config{
 		Consumer: q, Resolver: ledger, Embedder: embedder, Store: semanticStore, Proc: procStore,
 	})
-	// Phase 3: the extraction daemon. The deterministic stub extractor keeps the dev
-	// path runnable without an LLM; a real structured extractor is a drop-in behind
-	// the enrichment.Extractor port (mirrors embedd's stub-vs-service swap).
+	// Phase 3: the extraction daemon. The extractor is the real OpenAI-compatible
+	// LLM when configured, else the deterministic stub (mirrors embedd's
+	// stub-vs-service swap) — so the dev path stays runnable without a model.
 	enrichers := enrichd.New(enrichd.Config{
-		Consumer: q, Resolver: ledger, Extractor: extractstub.New(), Store: enrichStore,
+		Consumer: q, Resolver: ledger, Extractor: newExtractor(cfg), Store: enrichStore,
 	})
 
 	return serve(cfg, svc, procStore, episodes, embeds, enrichers)
@@ -124,4 +126,30 @@ func newEmbedder(ctx context.Context, cfg *Config) (embedd.Embedder, func(), err
 	}
 	log.Info("embedder: embedding service", "addr", cfg.EmbeddingAddr, "model", e.ModelVersion())
 	return e, func() { _ = conn.Close() }, nil
+}
+
+// newExtractor selects the enrichd extraction backend: the real OpenAI-compatible
+// LLM when PENSIEVE_EXTRACT_BASE_URL is set (vLLM / Ollama / OpenAI / any compatible
+// endpoint), otherwise the deterministic stub (which keeps the dev path runnable
+// without a model). A misconfigured LLM (base URL set, model missing, or a bad URL)
+// falls back to the stub with a warning rather than failing startup — extraction is
+// best-effort and recoverable via backfill once the model is reachable.
+func newExtractor(cfg *Config) enrichment.Extractor {
+	log := logging.Logger()
+	if cfg.ExtractBaseURL == "" {
+		log.Info("extractor: stub (PENSIEVE_EXTRACT_BASE_URL unset)")
+		return extractstub.New()
+	}
+	e, err := llm.New(llm.Config{
+		BaseURL: cfg.ExtractBaseURL,
+		Model:   cfg.ExtractModel,
+		APIKey:  cfg.ExtractAPIKey,
+		Timeout: cfg.ExtractTimeout,
+	})
+	if err != nil {
+		log.Warn("extractor: LLM misconfigured, falling back to stub", "error", err)
+		return extractstub.New()
+	}
+	log.Info("extractor: OpenAI-compatible LLM", "base_url", cfg.ExtractBaseURL, "model", cfg.ExtractModel)
+	return e
 }
