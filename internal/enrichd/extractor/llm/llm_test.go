@@ -144,6 +144,57 @@ func TestExtractClampsConfidenceAndDropsBlankNames(t *testing.T) {
 	}
 }
 
+func TestExtractAcceptsRelationKeyAliases(t *testing.T) {
+	// The exact shape a hosted model returned in practice: subject/relation/object
+	// instead of the prompted subject_entity/relation_type/object_entity.
+	e := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		content := `{"entities":[],"claims":[],
+		            "relations":[{"subject":"Postgres","relation":"preferred_over","object":"MySQL","confidence":0.85}]}`
+		_, _ = w.Write([]byte(chatCompletion(content)))
+	})
+	ex, err := e.Extract(context.Background(), rec("I prefer Postgres over MySQL"))
+	if err != nil {
+		t.Fatalf("extract: %v", err)
+	}
+	if len(ex.Relations) != 1 {
+		t.Fatalf("subject/relation/object relation should be accepted: %+v", ex.Relations)
+	}
+	got := ex.Relations[0]
+	if got.SubjectEntity != "Postgres" || got.RelationType != "preferred_over" || got.ObjectEntity != "MySQL" {
+		t.Fatalf("relation aliases not coalesced: %+v", got)
+	}
+	if got.Confidence != 0.85 {
+		t.Fatalf("confidence = %v, want 0.85", got.Confidence)
+	}
+}
+
+func TestExtractRelationAliasVariantsAndPrecedence(t *testing.T) {
+	e := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		content := `{"entities":[],"claims":[],"relations":[
+		   {"from":"A","type":"links","to":"B","confidence":0.5},
+		   {"source":"C","predicate":"cites","target":"D","confidence":0.5},
+		   {"subject_entity":"E","subject":"WRONG","object_entity":"F","confidence":0.5},
+		   {"subject":"G","confidence":0.5}
+		]}`
+		_, _ = w.Write([]byte(chatCompletion(content)))
+	})
+	ex, _ := e.Extract(context.Background(), rec("x"))
+	// First two coalesce; third prefers the canonical subject_entity over the alias;
+	// fourth is dropped (no object on any alias).
+	if len(ex.Relations) != 3 {
+		t.Fatalf("relations = %+v, want 3 (last dropped for missing object)", ex.Relations)
+	}
+	if ex.Relations[0].SubjectEntity != "A" || ex.Relations[0].ObjectEntity != "B" {
+		t.Fatalf("from/to not coalesced: %+v", ex.Relations[0])
+	}
+	if ex.Relations[1].SubjectEntity != "C" || ex.Relations[1].RelationType != "cites" || ex.Relations[1].ObjectEntity != "D" {
+		t.Fatalf("source/predicate/target not coalesced: %+v", ex.Relations[1])
+	}
+	if ex.Relations[2].SubjectEntity != "E" { // canonical wins over the alias
+		t.Fatalf("canonical subject_entity should take precedence: %+v", ex.Relations[2])
+	}
+}
+
 func TestExtractErrorsOnNon200(t *testing.T) {
 	e := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "model not found", http.StatusNotFound)

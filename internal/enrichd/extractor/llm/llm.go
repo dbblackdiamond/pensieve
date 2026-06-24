@@ -141,12 +141,38 @@ type extractionJSON struct {
 		Object     string  `json:"object"`
 		Confidence float64 `json:"confidence"`
 	} `json:"claims"`
-	Relations []struct {
-		SubjectEntity string  `json:"subject_entity"`
-		RelationType  string  `json:"relation_type"`
-		ObjectEntity  string  `json:"object_entity"`
-		Confidence    float64 `json:"confidence"`
-	} `json:"relations"`
+	Relations []relationJSON `json:"relations"`
+}
+
+// relationJSON tolerates the several key spellings models use for a relation
+// triple — models don't reliably follow the prompt's subject_entity/relation_type/
+// object_entity schema, so we accept the common synonyms and coalesce them.
+type relationJSON struct {
+	// subject side
+	SubjectEntity string `json:"subject_entity"`
+	Subject       string `json:"subject"`
+	From          string `json:"from"`
+	Source        string `json:"source"`
+	// relation/type side
+	RelationType string `json:"relation_type"`
+	Relation     string `json:"relation"`
+	Type         string `json:"type"`
+	Predicate    string `json:"predicate"`
+	// object side
+	ObjectEntity string `json:"object_entity"`
+	Object       string `json:"object"`
+	To           string `json:"to"`
+	Target       string `json:"target"`
+
+	Confidence float64 `json:"confidence"`
+}
+
+// coalesce returns the subject, relation, and object, picking the first non-empty
+// alias for each. relation may be empty (a model that gives only subject+object).
+func (r relationJSON) coalesce() (subject, relation, object string) {
+	return firstNonEmpty(r.SubjectEntity, r.Subject, r.From, r.Source),
+		firstNonEmpty(r.RelationType, r.Relation, r.Type, r.Predicate),
+		firstNonEmpty(r.ObjectEntity, r.Object, r.To, r.Target)
 }
 
 // Extract implements enrichment.Extractor.
@@ -237,14 +263,25 @@ func parseExtraction(content string) (enrichment.Extraction, error) {
 		})
 	}
 	for _, r := range raw.Relations {
-		if strings.TrimSpace(r.SubjectEntity) == "" || strings.TrimSpace(r.ObjectEntity) == "" {
+		subj, rel, obj := r.coalesce()
+		if strings.TrimSpace(subj) == "" || strings.TrimSpace(obj) == "" {
 			continue
 		}
 		ex.Relations = append(ex.Relations, enrichment.Relation{
-			SubjectEntity: r.SubjectEntity, RelationType: r.RelationType, ObjectEntity: r.ObjectEntity, Confidence: clamp01(r.Confidence),
+			SubjectEntity: subj, RelationType: rel, ObjectEntity: obj, Confidence: clamp01(r.Confidence),
 		})
 	}
 	return ex, nil
+}
+
+// firstNonEmpty returns the first argument that is non-empty after trimming.
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // stripCodeFence removes a surrounding ```json ... ``` (or ``` ... ```) fence that
