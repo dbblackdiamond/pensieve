@@ -203,23 +203,22 @@ func (d *Daemon) process(ctx context.Context, anchor memory.Anchor) error {
 	}
 	rec := res[0].Record
 	if rec.RecordType != memory.RecordTypeRawTurn {
-		return d.store.CompleteNoClaims(ctx, anchor)
+		return d.store.CompleteBelief(ctx, anchor)
 	}
 
 	claims, err := d.claims.ClaimsForAnchor(ctx, anchor)
 	if err != nil {
 		return fmt.Errorf("claims for anchor: %w", err)
 	}
-	promotable := filterByConfidence(claims, d.minConf)
-	if len(promotable) == 0 {
-		return d.store.CompleteNoClaims(ctx, anchor)
-	}
-	for _, c := range promotable {
+	// Write every promotable claim FIRST; only then mark the record's belief stage
+	// done (CompleteBelief). Flipping per-claim would mark the record done after the
+	// first claim — a re-drive would then skip an unwritten later claim (§13/F-multi).
+	for _, c := range filterByConfidence(claims, d.minConf) {
 		if err := d.handleClaim(ctx, rec, c); err != nil {
-			return err
+			return err // belief_status stays pending; re-drive retries (idempotent)
 		}
 	}
-	return nil
+	return d.store.CompleteBelief(ctx, anchor)
 }
 
 // handleClaim promotes a claim, superseding an existing active functional belief if
@@ -279,8 +278,11 @@ func (d *Daemon) promote(ctx context.Context, rec *memory.TimelineRecord, a beli
 		Confidence:     a.Confidence,
 		CreatedAt:      d.clock().UTC(),
 	}
-	events := []enrichment.GraphSyncEvent{beliefEvent(enrichment.EventRevises, a, nil)}
-	return d.store.PromoteClaim(ctx, rec.Anchor(), a, rev, events)
+	ev, err := beliefEvent(enrichment.EventRevises, a, nil)
+	if err != nil {
+		return err
+	}
+	return d.store.PromoteClaim(ctx, a, rev, []enrichment.GraphSyncEvent{ev})
 }
 
 // supersede runs the single-stamp ledger-first supersession transaction.
@@ -311,20 +313,26 @@ func (d *Daemon) supersede(ctx context.Context, rec *memory.TimelineRecord, old,
 		Confidence:     old.Confidence,
 		CreatedAt:      d.clock().UTC(),
 	}
-	events := []enrichment.GraphSyncEvent{beliefEvent(enrichment.EventSupersedes, newA, &old)}
-	return d.store.Supersede(ctx, rec.Anchor(), old.ClaimID, decisionTime, newA, rev, events)
+	ev, err := beliefEvent(enrichment.EventSupersedes, newA, &old)
+	if err != nil {
+		return err
+	}
+	return d.store.Supersede(ctx, old.ClaimID, decisionTime, newA, rev, []enrichment.GraphSyncEvent{ev})
 }
 
 // appendAssertionRecord writes the synthetic assertion_created/assertion_revised
 // record, stamped at the source record's time and carrying the new belief's content,
 // returning the Anchor (the single decision-time stamp).
 func (d *Daemon) appendAssertionRecord(ctx context.Context, rec *memory.TimelineRecord, a belief.Assertion, rt memory.RecordType) (memory.Anchor, error) {
-	mdata, _ := json.Marshal(map[string]any{
+	mdata, err := json.Marshal(map[string]any{
 		"claim_id":  a.ClaimID.String(),
 		"subject":   a.Subject,
 		"predicate": a.Predicate,
 		"object":    a.Object,
 	})
+	if err != nil {
+		return memory.Anchor{}, fmt.Errorf("marshal %s metadata: %w", rt, err)
+	}
 	marker := &memory.TimelineRecord{
 		RecordID:       uuid.New(),
 		TimestampStart: rec.TimestampStart,
@@ -357,7 +365,7 @@ func supersededBy(existing []belief.Assertion, c enrichment.Claim) (belief.Asser
 }
 
 func filterByConfidence(claims []enrichment.Claim, min float64) []enrichment.Claim {
-	out := claims[:0]
+	out := make([]enrichment.Claim, 0, len(claims))
 	for _, c := range claims {
 		if c.Confidence >= min && c.Subject != "" && c.Predicate != "" {
 			out = append(out, c)
@@ -369,7 +377,7 @@ func filterByConfidence(claims []enrichment.Claim, min float64) []enrichment.Cla
 // beliefEvent builds a self-sufficient graph-sync event (§5.2a): the (new) claim
 // node anchored at its source, plus — for a supersession — the superseded claim's id
 // AND anchor, so graphd can anchor BOTH endpoints of the supersedes edge.
-func beliefEvent(t enrichment.GraphSyncEventType, a belief.Assertion, old *belief.Assertion) enrichment.GraphSyncEvent {
+func beliefEvent(t enrichment.GraphSyncEventType, a belief.Assertion, old *belief.Assertion) (enrichment.GraphSyncEvent, error) {
 	payload := map[string]any{
 		"claim_id":  a.ClaimID.String(),
 		"subject":   a.Subject,
@@ -387,6 +395,9 @@ func beliefEvent(t enrichment.GraphSyncEventType, a belief.Assertion, old *belie
 			"ts_micros": old.Source.TSMicros,
 		}
 	}
-	b, _ := json.Marshal(payload)
-	return enrichment.GraphSyncEvent{Type: t, Payload: b}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return enrichment.GraphSyncEvent{}, fmt.Errorf("marshal belief event: %w", err)
+	}
+	return enrichment.GraphSyncEvent{Type: t, Payload: b}, nil
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/dbblackdiamond/pensieve/internal/causal"
 	"github.com/dbblackdiamond/pensieve/internal/causald"
 	"github.com/dbblackdiamond/pensieve/internal/causald/detector/rules"
+	"github.com/dbblackdiamond/pensieve/internal/graphsync"
 	"github.com/dbblackdiamond/pensieve/internal/memory"
 	"github.com/dbblackdiamond/pensieve/internal/meta"
 	"github.com/dbblackdiamond/pensieve/internal/queue"
@@ -23,6 +24,7 @@ type fixture struct {
 	ledger *memledger.Store
 	meta   *metamem.Store
 	causal *causalmem.Store
+	outbox *graphsync.MemOutbox
 	d      *causald.Daemon
 	pid    uuid.UUID
 	conv   uuid.UUID
@@ -35,12 +37,23 @@ func newFixture(t *testing.T) *fixture {
 	ledger := memledger.New()
 	m := metamem.New()
 	cs := causalmem.New(m)
+	outbox := graphsync.NewMemOutbox()
+	cs.SetOutbox(outbox)
 	eps := epmem.New()
 	d := causald.New(causald.Config{
 		Timeline: ledger, Episodes: eps, Store: cs, Proc: m, Detector: rules.New(),
 		Clock: func() time.Time { return base.Add(time.Hour) },
 	})
-	return &fixture{ledger: ledger, meta: m, causal: cs, d: d, pid: uuid.New(), conv: uuid.New()}
+	return &fixture{ledger: ledger, meta: m, causal: cs, outbox: outbox, d: d, pid: uuid.New(), conv: uuid.New()}
+}
+
+func (f *fixture) pendingEvents(t *testing.T) int {
+	t.Helper()
+	evs, err := f.outbox.Pending(context.Background(), 100)
+	if err != nil {
+		t.Fatalf("pending: %v", err)
+	}
+	return len(evs)
 }
 
 // append writes a raw turn at the given minute and inits its processing row.
@@ -194,6 +207,40 @@ func TestIdempotentReprocess(t *testing.T) {
 	f.process(t, a1, a2) // re-process: done records skipped; deterministic id dedups
 	if n := f.causal.LinkCount(); n != 1 {
 		t.Fatalf("re-process left %d links, want 1", n)
+	}
+}
+
+// TestRevisitDoesNotDuplicate: the cold-path Revisit must not re-append the
+// causal_link_created record or re-emit the outbox event for a link it already wrote
+// (else the graph churns and the outbox grows every sweep).
+func TestRevisitDoesNotDuplicate(t *testing.T) {
+	f := newFixture(t)
+	a1 := f.append(t, 0, "We should use TimescaleDB.")
+	a2 := f.append(t, 1, "As I said earlier, TimescaleDB it is.")
+	f.process(t, a1, a2)
+
+	if got := f.causal.LinkCount(); got != 1 {
+		t.Fatalf("after fast path: %d links, want 1", got)
+	}
+	if got := f.pendingEvents(t); got != 1 {
+		t.Fatalf("after fast path: %d outbox events, want 1", got)
+	}
+	markersBefore := countType(t, f, memory.RecordTypeCausalLink)
+
+	// Two cold-path revisits over the whole window must add nothing.
+	for i := range 2 {
+		if err := f.d.Revisit(context.Background(), f.pid, base, base.Add(time.Hour)); err != nil {
+			t.Fatalf("revisit %d: %v", i, err)
+		}
+	}
+	if got := f.causal.LinkCount(); got != 1 {
+		t.Fatalf("after revisits: %d links, want 1 (no duplicate)", got)
+	}
+	if got := f.pendingEvents(t); got != 1 {
+		t.Fatalf("after revisits: %d outbox events, want 1 (no re-emit)", got)
+	}
+	if got := countType(t, f, memory.RecordTypeCausalLink); got != markersBefore {
+		t.Fatalf("revisit appended %d extra causal_link_created records", got-markersBefore)
 	}
 }
 

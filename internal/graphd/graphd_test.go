@@ -110,6 +110,37 @@ func TestAggregateFlipWaitsForAllEvents(t *testing.T) {
 	}
 }
 
+// TestMalformedEventIsConsumedNotStuck: a malformed causal event must be consumed
+// (dropped) so it cannot block the anchor's graph_sync_status forever (§13/F-graphd).
+func TestMalformedEventIsConsumedNotStuck(t *testing.T) {
+	ctx := context.Background()
+	m := metamem.New()
+	outbox := graphsync.NewMemOutbox()
+	gs := graphmem.New()
+
+	pid := uuid.New()
+	anchor := memory.NewAnchor(uuid.New(), base)
+	if err := m.InitProcessing(ctx, anchor, meta.PriorityNormal); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	// A causal_link_created event with an unparseable payload.
+	outbox.Put(anchor, pid, []enrichment.GraphSyncEvent{{Type: enrichment.EventCausalLinkCreated, Payload: []byte(`{not json`)}})
+
+	gd := graphd.New(graphd.Config{Outbox: outbox, Graph: gs, Proc: m})
+	if err := gd.Drain(ctx); err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+	if n, _ := outbox.PendingForAnchor(ctx, anchor); n != 0 {
+		t.Fatalf("malformed event still pending (%d) — would block status forever", n)
+	}
+	if st := graphSyncStatus(t, m, anchor); st != meta.StatusDone {
+		t.Fatalf("graph_sync_status = %q after malformed event drained, want done", st)
+	}
+	if gs.NodeCount() != 0 {
+		t.Fatalf("malformed event produced %d nodes, want 0", gs.NodeCount())
+	}
+}
+
 // --- helpers ---
 
 func appendTurn(t *testing.T, ledger *memledger.Store, m *metamem.Store, pid, conv uuid.UUID, minute int, content string) memory.Anchor {

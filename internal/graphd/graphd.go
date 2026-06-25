@@ -105,12 +105,13 @@ func (d *Daemon) Drain(ctx context.Context) error {
 		}
 		nodes, edges, err := build(ev)
 		if err != nil {
-			logging.Logger().Warn("graphd skip malformed event", "event", ev.EventID, "type", ev.Type, "error", err)
-			continue // leave it pending? No — a malformed event would block forever; drop it.
-		}
-		if len(nodes) > 0 || len(edges) > 0 {
-			if err := d.graph.Upsert(ctx, nodes, edges); err != nil {
-				return fmt.Errorf("graphd upsert: %w", err)
+			// A malformed event must still be consumed — otherwise it stays pending
+			// forever and the anchor's graph_sync_status never flips (PendingForAnchor
+			// never reaches 0). Drop it (logged) rather than block the record.
+			logging.Logger().Warn("graphd dropping malformed event", "event", ev.EventID, "type", ev.Type, "error", err)
+		} else if len(nodes) > 0 || len(edges) > 0 {
+			if uerr := d.graph.Upsert(ctx, nodes, edges); uerr != nil {
+				return fmt.Errorf("graphd upsert: %w", uerr)
 			}
 		}
 		if err := d.outbox.MarkConsumed(ctx, ev.EventID); err != nil {
@@ -153,6 +154,7 @@ type endpoint struct {
 	TSMicros       int64  `json:"ts_micros"`
 	ConversationID string `json:"conversation_id"`
 	TurnID         string `json:"turn_id"`
+	EpisodeID      string `json:"episode_id"`
 }
 
 func (e endpoint) anchored(participant uuid.UUID, conf float64) (graph.Anchored, error) {
@@ -166,6 +168,9 @@ func (e endpoint) anchored(participant uuid.UUID, conf float64) (graph.Anchored,
 	}
 	if tid, err := uuid.Parse(e.TurnID); err == nil {
 		a.TurnID = tid
+	}
+	if eid, err := uuid.Parse(e.EpisodeID); err == nil {
+		a.EpisodeID = &eid // resolved by the producer (§5.2a); graphd never resolves
 	}
 	return a, nil
 }

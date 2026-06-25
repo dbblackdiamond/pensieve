@@ -52,9 +52,10 @@ type Anchored struct {
 	Confidence     float64
 }
 
-// Valid reports whether the anchor invariant holds (a non-zero Anchor). Upsert
-// rejects anything for which this is false.
-func (a Anchored) Valid() bool { return !a.Anchor.IsZero() }
+// Valid reports whether the anchor invariant holds: a non-zero Anchor back into the
+// timeline AND a participant (the hard tenant boundary). Upsert rejects anything for
+// which this is false — a node with no timeline anchor or no tenant is detached.
+func (a Anchored) Valid() bool { return !a.Anchor.IsZero() && a.ParticipantID != uuid.Nil }
 
 // Node is one graph node, keyed by a stable identity (a record id, claim id, …).
 type Node struct {

@@ -168,6 +168,23 @@ func TestSupersessionOfFunctionalPredicate(t *testing.T) {
 
 // TestNonFunctionalIsAdditive: a multi-valued predicate ("likes") must NOT supersede
 // (§13/F7) — liking coffee does not unset liking tea.
+// TestMultipleClaimsAllPromotedStatusOnce: a record with several claims promotes
+// every claim and flips belief_status=done exactly once, after all are written
+// (the multi-claim status-flip fix).
+func TestMultipleClaimsAllPromotedStatusOnce(t *testing.T) {
+	f := newFixture(t)
+	a := f.appendTurn(t, 0, "I like tea and I like coffee.")
+	f.extract(t, a, claim("user", "likes", "tea"), claim("user", "likes", "coffee"))
+	f.process(t, a)
+
+	if f.belief.AssertionCount() != 2 {
+		t.Fatalf("got %d assertions, want 2 (both claims promoted)", f.belief.AssertionCount())
+	}
+	if st := f.beliefStatus(t, a); st != meta.StatusDone {
+		t.Fatalf("belief_status = %q, want done", st)
+	}
+}
+
 func TestNonFunctionalIsAdditive(t *testing.T) {
 	f := newFixture(t)
 	a1 := f.appendTurn(t, 0, "I like tea.")

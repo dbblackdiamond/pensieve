@@ -77,6 +77,17 @@ func (s *Store) WriteLinks(ctx context.Context, anchor memory.Anchor, links []ca
 	return s.meta.SetStageStatus(ctx, anchor, meta.StageCausal, meta.StatusDone, "")
 }
 
+// Has implements causal.Store: whether a link with this deterministic id exists.
+func (s *Store) Has(ctx context.Context, causalLinkID uuid.UUID) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.links[causalLinkID]
+	return ok, nil
+}
+
 // Chain implements causal.Store: a bounded, cycle-safe backward walk.
 func (s *Store) Chain(ctx context.Context, seed memory.Anchor, opts causal.ChainOptions) ([]causal.Link, error) {
 	if err := ctx.Err(); err != nil {

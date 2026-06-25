@@ -122,23 +122,27 @@ func IsFunctional(predicate string) bool {
 	return FunctionalPredicates[strings.ToLower(strings.TrimSpace(predicate))]
 }
 
-// Store is the AssertionStore port. The writer owns processing_state.belief_status,
-// flipped alongside the assertion/revision rows + outbox events (§4.4).
+// Store is the AssertionStore port. belief_status is owned by the store but flipped
+// by CompleteBelief — called ONCE per record after ALL its claims are written — so a
+// record with several claims cannot be marked done while a later claim is unwritten
+// (a re-drive would then skip it). PromoteClaim/Supersede therefore do NOT touch
+// belief_status; they only persist domain rows + outbox events, idempotently.
 type Store interface {
 	// PromoteClaim inserts a new active assertion + its 'created' revision + outbox
-	// events and flips belief_status=done — ONE tx, idempotent on the deterministic
-	// ClaimID/RevisionID. sourceAnchor is the record whose belief_status is flipped.
-	PromoteClaim(ctx context.Context, sourceAnchor memory.Anchor, a Assertion, rev Revision, events []enrichment.GraphSyncEvent) error
+	// events — ONE tx, idempotent on the deterministic ClaimID/RevisionID. It does
+	// NOT flip belief_status (the daemon calls CompleteBelief once, after all claims).
+	PromoteClaim(ctx context.Context, a Assertion, rev Revision, events []enrichment.GraphSyncEvent) error
 
 	// Supersede inserts the new active assertion, marks oldClaimID superseded
 	// (superseded_by = new claim, valid_until = decisionTime, status superseded),
-	// appends the 'superseded' revision, emits events, flips belief_status — ONE tx,
-	// idempotent. decisionTime is the assertion_revised record's timestamp (§4.5).
-	Supersede(ctx context.Context, sourceAnchor memory.Anchor, oldClaimID uuid.UUID, decisionTime time.Time, a Assertion, rev Revision, events []enrichment.GraphSyncEvent) error
+	// appends the 'superseded' revision, emits events — ONE tx, idempotent. It does
+	// NOT flip belief_status. decisionTime is the assertion_revised record's TS (§4.5).
+	Supersede(ctx context.Context, oldClaimID uuid.UUID, decisionTime time.Time, a Assertion, rev Revision, events []enrichment.GraphSyncEvent) error
 
-	// CompleteNoClaims flips belief_status=done for a record with no promotable
-	// claims (so it does not linger pending). ONE tx, no domain rows.
-	CompleteNoClaims(ctx context.Context, sourceAnchor memory.Anchor) error
+	// CompleteBelief flips belief_status=done for a record once all its claims are
+	// written (or it had none). Idempotent. This is the single point that owns the
+	// belief freshness column.
+	CompleteBelief(ctx context.Context, sourceAnchor memory.Anchor) error
 
 	// ActiveBySubjectPredicate returns active assertions matching (participant,
 	// normalized subject, predicate) — the supersession-detection lookup.

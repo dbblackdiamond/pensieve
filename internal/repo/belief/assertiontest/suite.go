@@ -44,11 +44,18 @@ func testPromote(t *testing.T, b Backend) {
 	a := mkAssertion(pid, src, "user", "lives_in", "Paris", base)
 	rev := mkRevision(a, belief.ChangeCreated, "", belief.StatusActive, base)
 
-	if err := b.Store.PromoteClaim(ctx, src, a, rev, nil); err != nil {
+	if err := b.Store.PromoteClaim(ctx, a, rev, nil); err != nil {
 		t.Fatalf("promote: %v", err)
 	}
+	// PromoteClaim does NOT flip status; CompleteBelief (called once per record) does.
+	if st := statusOf(t, b, src); st != meta.StatusPending {
+		t.Fatalf("belief_status after promote = %q, want still pending (CompleteBelief owns it)", st)
+	}
+	if err := b.Store.CompleteBelief(ctx, src); err != nil {
+		t.Fatalf("complete belief: %v", err)
+	}
 	if st := statusOf(t, b, src); st != meta.StatusDone {
-		t.Fatalf("belief_status = %q, want done", st)
+		t.Fatalf("belief_status after complete = %q, want done", st)
 	}
 	cur, err := b.Store.Current(ctx, pid, "user")
 	if err != nil {
@@ -66,8 +73,8 @@ func testPromoteIdempotent(t *testing.T, b Backend) {
 	a := mkAssertion(pid, src, "user", "lives_in", "Paris", base)
 	rev := mkRevision(a, belief.ChangeCreated, "", belief.StatusActive, base)
 
-	_ = b.Store.PromoteClaim(ctx, src, a, rev, nil)
-	_ = b.Store.PromoteClaim(ctx, src, a, rev, nil) // re-drive
+	_ = b.Store.PromoteClaim(ctx, a, rev, nil)
+	_ = b.Store.PromoteClaim(ctx, a, rev, nil) // re-drive
 	if n := b.AssertionCount(); n != 1 {
 		t.Fatalf("re-promote left %d assertions, want 1", n)
 	}
@@ -82,14 +89,14 @@ func testSupersede(t *testing.T, b Backend) {
 	// Old belief: user lives_in Paris, valid from t0.
 	src1 := anchorAt(b, t, 0)
 	old := mkAssertion(pid, src1, "user", "lives_in", "Paris", base)
-	_ = b.Store.PromoteClaim(ctx, src1, old, mkRevision(old, belief.ChangeCreated, "", belief.StatusActive, base), nil)
+	_ = b.Store.PromoteClaim(ctx, old, mkRevision(old, belief.ChangeCreated, "", belief.StatusActive, base), nil)
 
 	// New belief at t2: user lives_in Lyon. decision_time = t2.
 	t2 := base.Add(2 * time.Hour)
 	src2 := anchorAt(b, t, 120)
 	newA := mkAssertion(pid, src2, "user", "lives_in", "Lyon", t2)
 	rev := mkRevisionSuperseded(old, newA, t2)
-	if err := b.Store.Supersede(ctx, src2, old.ClaimID, t2, newA, rev, nil); err != nil {
+	if err := b.Store.Supersede(ctx, old.ClaimID, t2, newA, rev, nil); err != nil {
 		t.Fatalf("supersede: %v", err)
 	}
 
@@ -111,12 +118,12 @@ func testDivergence(t *testing.T, b Backend) {
 	pid := uuid.New()
 	src1 := anchorAt(b, t, 0)
 	old := mkAssertion(pid, src1, "user", "lives_in", "Paris", base)
-	_ = b.Store.PromoteClaim(ctx, src1, old, mkRevision(old, belief.ChangeCreated, "", belief.StatusActive, base), nil)
+	_ = b.Store.PromoteClaim(ctx, old, mkRevision(old, belief.ChangeCreated, "", belief.StatusActive, base), nil)
 
 	t2 := base.Add(2 * time.Hour)
 	src2 := anchorAt(b, t, 120)
 	newA := mkAssertion(pid, src2, "user", "lives_in", "Lyon", t2)
-	_ = b.Store.Supersede(ctx, src2, old.ClaimID, t2, newA, mkRevisionSuperseded(old, newA, t2), nil)
+	_ = b.Store.Supersede(ctx, old.ClaimID, t2, newA, mkRevisionSuperseded(old, newA, t2), nil)
 
 	// As of T1 (inside the old interval): Paris.
 	t1 := base.Add(time.Hour)
@@ -142,12 +149,12 @@ func testBiTemporal(t *testing.T, b Backend) {
 	pid := uuid.New()
 	src1 := anchorAt(b, t, 0)
 	old := mkAssertion(pid, src1, "user", "lives_in", "Paris", base)
-	_ = b.Store.PromoteClaim(ctx, src1, old, mkRevision(old, belief.ChangeCreated, "", belief.StatusActive, base), nil)
+	_ = b.Store.PromoteClaim(ctx, old, mkRevision(old, belief.ChangeCreated, "", belief.StatusActive, base), nil)
 
 	t2 := base.Add(2 * time.Hour)
 	src2 := anchorAt(b, t, 120)
 	newA := mkAssertion(pid, src2, "user", "lives_in", "Lyon", t2)
-	_ = b.Store.Supersede(ctx, src2, old.ClaimID, t2, newA, mkRevisionSuperseded(old, newA, t2), nil)
+	_ = b.Store.Supersede(ctx, old.ClaimID, t2, newA, mkRevisionSuperseded(old, newA, t2), nil)
 
 	// Known at t1 (before the t2 correction): only the 'created' Paris revision.
 	t1 := base.Add(time.Hour)

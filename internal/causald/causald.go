@@ -245,6 +245,13 @@ func (d *Daemon) detectAndWrite(ctx context.Context, rec *memory.TimelineRecord,
 	detections := d.detector.Detect(rec, window)
 	src := rec.Anchor()
 
+	// Resolve the source record's episode once (§6.5); it stamps both the synthetic
+	// record and the source endpoint of every event payload.
+	srcEp, err := d.episodeOf(ctx, rec.ParticipantID, rec.ConversationID, rec.TimestampStart)
+	if err != nil {
+		return err
+	}
+
 	links := make([]causal.Link, 0, len(detections))
 	events := make([]enrichment.GraphSyncEvent, 0, len(detections))
 	now := d.clock().UTC()
@@ -254,9 +261,19 @@ func (d *Daemon) detectAndWrite(ctx context.Context, rec *memory.TimelineRecord,
 			continue // direction invariant: source must be the LATER record (§6.2)
 		}
 		id := causal.DeterministicID(src, tgt, det.LinkType, d.detector.Version())
+		// Skip links already written. Without this, a cold-path Revisit re-appends the
+		// causal_link_created record (once the ledger dedup window slides) and re-emits
+		// the outbox event every sweep, churning the graph and growing the outbox.
+		exists, err := d.store.Has(ctx, id)
+		if err != nil {
+			return fmt.Errorf("link exists check: %w", err)
+		}
+		if exists {
+			continue
+		}
 		// Ledger-first (§6.1): append the causal_link_created record before the
 		// projection write, with a deterministic IdempotencyKey so a re-drive dedups.
-		if err := d.appendMarker(ctx, rec, det, id); err != nil {
+		if err := d.appendMarker(ctx, rec, det, id, srcEp); err != nil {
 			return err
 		}
 		links = append(links, causal.Link{
@@ -269,7 +286,13 @@ func (d *Daemon) detectAndWrite(ctx context.Context, rec *memory.TimelineRecord,
 			Evidence:      det.Evidence,
 			CreatedAt:     now,
 		})
-		ev, err := causalEvent(rec, det, id)
+		// Resolve the target's episode too, so graphd anchors both endpoint nodes
+		// without resolving anything itself (§5.2a).
+		tgtEp, err := d.episodeOf(ctx, det.Target.ParticipantID, det.Target.ConversationID, det.Target.TimestampStart)
+		if err != nil {
+			return err
+		}
+		ev, err := causalEvent(rec, det, id, srcEp, tgtEp)
 		if err != nil {
 			return err
 		}
@@ -284,11 +307,7 @@ func (d *Daemon) detectAndWrite(ctx context.Context, rec *memory.TimelineRecord,
 // appendMarker writes the synthetic causal_link_created record, stamped at the
 // source record's time and carrying the source record's episode as its write-once
 // episode_id (§6.5: a cross-episode link belongs to the source/triggering episode).
-func (d *Daemon) appendMarker(ctx context.Context, rec *memory.TimelineRecord, det causal.Detection, linkID uuid.UUID) error {
-	epID, err := d.sourceEpisode(ctx, rec)
-	if err != nil {
-		return err
-	}
+func (d *Daemon) appendMarker(ctx context.Context, rec *memory.TimelineRecord, det causal.Detection, linkID uuid.UUID, srcEp *uuid.UUID) error {
 	mdata, err := markerMetadata(det, linkID)
 	if err != nil {
 		return err
@@ -298,7 +317,7 @@ func (d *Daemon) appendMarker(ctx context.Context, rec *memory.TimelineRecord, d
 		TimestampStart: rec.TimestampStart,
 		ParticipantID:  rec.ParticipantID,
 		ConversationID: rec.ConversationID,
-		EpisodeID:      epID, // write-once (contract §6.2, §6.5)
+		EpisodeID:      srcEp, // write-once (contract §6.2, §6.5)
 		RecordType:     memory.RecordTypeCausalLink,
 		Content:        det.Evidence,
 		Metadata:       mdata,
@@ -311,12 +330,13 @@ func (d *Daemon) appendMarker(ctx context.Context, rec *memory.TimelineRecord, d
 	return nil
 }
 
-// sourceEpisode resolves the source record's episode (best-effort; nil if none yet).
-func (d *Daemon) sourceEpisode(ctx context.Context, rec *memory.TimelineRecord) (*uuid.UUID, error) {
+// episodeOf resolves a record's episode (best-effort; nil if none yet or no episode
+// store wired). Used for the §5.2a payload and the write-once synthetic episode_id.
+func (d *Daemon) episodeOf(ctx context.Context, participant, conversation uuid.UUID, ts time.Time) (*uuid.UUID, error) {
 	if d.episodes == nil {
 		return nil, nil
 	}
-	ep, ok, err := d.episodes.Member(ctx, rec.ParticipantID, rec.ConversationID, rec.TimestampStart)
+	ep, ok, err := d.episodes.Member(ctx, participant, conversation, ts)
 	if err != nil {
 		return nil, fmt.Errorf("episode member: %w", err)
 	}
@@ -374,9 +394,10 @@ func (d *Daemon) observed() []uuid.UUID {
 	return out
 }
 
-// excludeSelf drops the anchored record from a RangeAround window (which includes it).
+// excludeSelf drops the anchored record from a RangeAround window (which includes
+// it). It allocates a fresh slice rather than aliasing the input's backing array.
 func excludeSelf(window []*memory.TimelineRecord, self memory.Anchor) []*memory.TimelineRecord {
-	out := window[:0]
+	out := make([]*memory.TimelineRecord, 0, len(window))
 	for _, r := range window {
 		if r.RecordID == self.RecordID {
 			continue
@@ -404,29 +425,33 @@ func markerMetadata(det causal.Detection, linkID uuid.UUID) ([]byte, error) {
 }
 
 // causalEvent builds the self-sufficient graph_sync outbox event for graphd (§5.2a):
-// both endpoints' anchor-invariant fields, so graphd writes the edge without resolving.
-func causalEvent(rec *memory.TimelineRecord, det causal.Detection, linkID uuid.UUID) (enrichment.GraphSyncEvent, error) {
+// both endpoints' anchor-invariant fields (incl. episode_id), so graphd writes the
+// edge without resolving anything.
+func causalEvent(rec *memory.TimelineRecord, det causal.Detection, linkID uuid.UUID, srcEp, tgtEp *uuid.UUID) (enrichment.GraphSyncEvent, error) {
 	tgt := det.Target
 	payload := map[string]any{
 		"causal_link_id": linkID.String(),
 		"link_type":      string(det.LinkType),
 		"confidence":     det.Confidence,
-		"source": map[string]any{
-			"record_id":       rec.RecordID.String(),
-			"ts_micros":       rec.Anchor().TSMicros,
-			"conversation_id": rec.ConversationID.String(),
-			"turn_id":         rec.TurnID.String(),
-		},
-		"target": map[string]any{
-			"record_id":       tgt.RecordID.String(),
-			"ts_micros":       tgt.Anchor().TSMicros,
-			"conversation_id": tgt.ConversationID.String(),
-			"turn_id":         tgt.TurnID.String(),
-		},
+		"source":         endpointPayload(rec.RecordID, rec.Anchor().TSMicros, rec.ConversationID, rec.TurnID, srcEp),
+		"target":         endpointPayload(tgt.RecordID, tgt.Anchor().TSMicros, tgt.ConversationID, tgt.TurnID, tgtEp),
 	}
 	b, err := json.Marshal(payload)
 	if err != nil {
 		return enrichment.GraphSyncEvent{}, fmt.Errorf("marshal causal event: %w", err)
 	}
 	return enrichment.GraphSyncEvent{Type: enrichment.EventCausalLinkCreated, Payload: b}, nil
+}
+
+func endpointPayload(recordID uuid.UUID, tsMicros int64, conv, turn uuid.UUID, episode *uuid.UUID) map[string]any {
+	p := map[string]any{
+		"record_id":       recordID.String(),
+		"ts_micros":       tsMicros,
+		"conversation_id": conv.String(),
+		"turn_id":         turn.String(),
+	}
+	if episode != nil {
+		p["episode_id"] = episode.String()
+	}
+	return p
 }

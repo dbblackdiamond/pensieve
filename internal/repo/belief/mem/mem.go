@@ -47,8 +47,8 @@ func New(metaStore meta.Store) *Store {
 	}
 }
 
-// PromoteClaim implements belief.Store.
-func (s *Store) PromoteClaim(ctx context.Context, sourceAnchor memory.Anchor, a belief.Assertion, rev belief.Revision, events []enrichment.GraphSyncEvent) error {
+// PromoteClaim implements belief.Store (no status flip — CompleteBelief owns it).
+func (s *Store) PromoteClaim(ctx context.Context, a belief.Assertion, rev belief.Revision, events []enrichment.GraphSyncEvent) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -63,13 +63,13 @@ func (s *Store) PromoteClaim(ctx context.Context, sourceAnchor memory.Anchor, a 
 	outbox := s.outbox
 	s.mu.Unlock()
 	if outbox != nil {
-		outbox.Put(sourceAnchor, a.ParticipantID, events)
+		outbox.Put(a.Source, a.ParticipantID, events)
 	}
-	return s.meta.SetStageStatus(ctx, sourceAnchor, meta.StageBelief, meta.StatusDone, "")
+	return nil
 }
 
-// Supersede implements belief.Store.
-func (s *Store) Supersede(ctx context.Context, sourceAnchor memory.Anchor, oldClaimID uuid.UUID, decisionTime time.Time, a belief.Assertion, rev belief.Revision, events []enrichment.GraphSyncEvent) error {
+// Supersede implements belief.Store (no status flip — CompleteBelief owns it).
+func (s *Store) Supersede(ctx context.Context, oldClaimID uuid.UUID, decisionTime time.Time, a belief.Assertion, rev belief.Revision, events []enrichment.GraphSyncEvent) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -94,13 +94,14 @@ func (s *Store) Supersede(ctx context.Context, sourceAnchor memory.Anchor, oldCl
 	outbox := s.outbox
 	s.mu.Unlock()
 	if outbox != nil {
-		outbox.Put(sourceAnchor, a.ParticipantID, events)
+		outbox.Put(a.Source, a.ParticipantID, events)
 	}
-	return s.meta.SetStageStatus(ctx, sourceAnchor, meta.StageBelief, meta.StatusDone, "")
+	return nil
 }
 
-// CompleteNoClaims implements belief.Store.
-func (s *Store) CompleteNoClaims(ctx context.Context, sourceAnchor memory.Anchor) error {
+// CompleteBelief implements belief.Store: flip belief_status=done (the single owner
+// of the column), called once per record after all its claims are written.
+func (s *Store) CompleteBelief(ctx context.Context, sourceAnchor memory.Anchor) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

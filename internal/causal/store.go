@@ -102,6 +102,12 @@ type Store interface {
 	// done (processed, zero links).
 	WriteLinks(ctx context.Context, anchor memory.Anchor, links []Link, events []enrichment.GraphSyncEvent) error
 
+	// Has reports whether a link with the given deterministic id already exists. The
+	// cold-path revisit uses it to skip links it has already written, so a re-sweep
+	// neither re-appends the causal_link_created ledger record nor re-emits its outbox
+	// event (it would otherwise churn the graph and grow the outbox unboundedly).
+	Has(ctx context.Context, causalLinkID uuid.UUID) (bool, error)
+
 	// Chain walks causal_links backward (Target <- Source) from seed, bounded by
 	// opts, returning the traversed links in walk order. Cycles terminate via a
 	// visited set; the walk never exceeds MaxDepth or Limit.
