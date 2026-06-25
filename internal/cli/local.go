@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"time"
+
 	"github.com/dbblackdiamond/pensieve/internal/beliefd"
 	"github.com/dbblackdiamond/pensieve/internal/causald"
 	causalrules "github.com/dbblackdiamond/pensieve/internal/causald/detector/rules"
@@ -30,6 +32,10 @@ import (
 // MetadataStore, episode + semantic stores, queue, and a stub embedder. It serves
 // the ingest + replay surface over gRPC/REST and runs the episode + embed
 // enrichment daemons in-process against the in-memory consumer-group queue.
+// localTick is the re-drive cadence for the Phase-4 daemons in local mode — short,
+// so manual iteration sees causal/belief/graph projections settle within seconds.
+const localTick = 2 * time.Second
+
 func runLocal() error {
 	cfg := LoadConfig()
 	logging.Configure(logging.ParseLevel(cfg.LogLevel))
@@ -67,14 +73,18 @@ func runLocal() error {
 		Consumer: q, Resolver: ledger, Extractor: extractstub.New(), Store: enrichStore,
 	})
 	// Phase 4 daemons: causal linking, belief promotion/supersession, graph sync.
+	// Local uses short re-drive intervals for fast iteration: beliefd's sweep heals
+	// the enrichd->beliefd ordering quickly, and causald's cold revisit + graphd's
+	// drain keep the in-memory projections current within a couple of seconds.
 	causals := causald.New(causald.Config{
 		Consumer: q, Timeline: ledger, Episodes: episodeStore, Store: causalStore,
-		Proc: procStore, Detector: causalrules.New(),
+		Proc: procStore, Detector: causalrules.New(), ColdInterval: localTick,
 	})
 	beliefs := beliefd.New(beliefd.Config{
 		Consumer: q, Timeline: ledger, Claims: enrichStore, Store: beliefStore, Proc: procStore,
+		SweepInterval: localTick,
 	})
-	graphs := graphd.New(graphd.Config{Outbox: outbox, Graph: graphStore, Proc: procStore})
+	graphs := graphd.New(graphd.Config{Outbox: outbox, Graph: graphStore, Proc: procStore, PollInterval: localTick})
 
 	return serve(cfg, svc, procStore, episodes, embeds, enrichers, causals, beliefs, graphs)
 }
