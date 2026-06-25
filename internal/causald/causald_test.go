@@ -2,6 +2,7 @@ package causald_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -241,6 +242,30 @@ func TestRevisitDoesNotDuplicate(t *testing.T) {
 	}
 	if got := countType(t, f, memory.RecordTypeCausalLink); got != markersBefore {
 		t.Fatalf("revisit appended %d extra causal_link_created records", got-markersBefore)
+	}
+}
+
+// TestConcurrentFastAndColdNoDuplicate runs the fast path and the cold-path Revisit
+// concurrently for the same record; the write mutex must keep Has+WriteLinks atomic
+// so exactly one link and one outbox event result (no race-induced duplicate event).
+func TestConcurrentFastAndColdNoDuplicate(t *testing.T) {
+	f := newFixture(t)
+	a1 := f.append(t, 0, "We should use TimescaleDB.")
+	a2 := f.append(t, 1, "As I said earlier, TimescaleDB it is.")
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(2)
+		go func() { defer wg.Done(); _ = f.d.ProcessBatch(context.Background(), []queue.EnrichmentTask{{Anchor: a1}, {Anchor: a2}}) }()
+		go func() { defer wg.Done(); _ = f.d.Revisit(context.Background(), f.pid, base, base.Add(time.Hour)) }()
+	}
+	wg.Wait()
+
+	if got := f.causal.LinkCount(); got != 1 {
+		t.Fatalf("concurrent runs left %d links, want 1", got)
+	}
+	if got := f.pendingEvents(t); got != 1 {
+		t.Fatalf("concurrent runs left %d outbox events, want 1 (race not closed)", got)
 	}
 }
 

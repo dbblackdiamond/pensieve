@@ -113,6 +113,13 @@ type Daemon struct {
 
 	mu   sync.Mutex
 	seen map[uuid.UUID]struct{} // participants observed (drives the cold-path sweep)
+
+	// writeMu serializes detectAndWrite so the Has-check and the WriteLinks are
+	// atomic within the process: the fast-path consume loop and the cold-path sweep
+	// can both target the same record, and without this their interleaved
+	// read-then-write would emit a duplicate outbox event. (In Postgres, the store's
+	// transaction provides this atomicity; this guards the in-memory adapters.)
+	writeMu sync.Mutex
 }
 
 // New builds the causal daemon, applying defaults.
@@ -242,6 +249,11 @@ func (d *Daemon) process(ctx context.Context, anchor memory.Anchor) error {
 // detectAndWrite runs the detector and persists any links (ledger-first), then marks
 // the source record's causal stage done.
 func (d *Daemon) detectAndWrite(ctx context.Context, rec *memory.TimelineRecord, window []*memory.TimelineRecord) error {
+	// Serialize the Has-check + WriteLinks against a concurrent fast/cold pass for the
+	// same record (see writeMu). Cheap: writes are quick and causald is low-throughput.
+	d.writeMu.Lock()
+	defer d.writeMu.Unlock()
+
 	detections := d.detector.Detect(rec, window)
 	src := rec.Anchor()
 

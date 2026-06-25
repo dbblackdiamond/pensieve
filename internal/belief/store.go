@@ -131,6 +131,11 @@ type Store interface {
 	// PromoteClaim inserts a new active assertion + its 'created' revision + outbox
 	// events — ONE tx, idempotent on the deterministic ClaimID/RevisionID. It does
 	// NOT flip belief_status (the daemon calls CompleteBelief once, after all claims).
+	//
+	// INVARIANT: a.Source is the record being processed — the outbox event is anchored
+	// there, and CompleteBelief(a.Source) must mark that same record's belief_status,
+	// so graphd's per-anchor aggregate flip lines up. beliefd builds the Assertion with
+	// Source = rec.Anchor(), satisfying this.
 	PromoteClaim(ctx context.Context, a Assertion, rev Revision, events []enrichment.GraphSyncEvent) error
 
 	// Supersede inserts the new active assertion, marks oldClaimID superseded

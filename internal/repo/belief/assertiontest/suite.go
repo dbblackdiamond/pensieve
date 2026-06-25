@@ -30,7 +30,7 @@ var base = time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
 
 // RunSuite executes the contract against a backend factory.
 func RunSuite(t *testing.T, newBackend func(t *testing.T) Backend) {
-	t.Run("PromoteFlipsStatusAndReadsCurrent", func(t *testing.T) { testPromote(t, newBackend(t)) })
+	t.Run("PromoteThenCompleteFlipsStatusAndReadsCurrent", func(t *testing.T) { testPromote(t, newBackend(t)) })
 	t.Run("PromoteIsIdempotent", func(t *testing.T) { testPromoteIdempotent(t, newBackend(t)) })
 	t.Run("SupersedeNeverDeletes", func(t *testing.T) { testSupersede(t, newBackend(t)) })
 	t.Run("CurrentVsHistoricalDivergence", func(t *testing.T) { testDivergence(t, newBackend(t)) })
