@@ -194,6 +194,24 @@ func (s *Store) poll(ctx context.Context, limit int, match func(*enrichment.Job)
 	return out, nil
 }
 
+// ClaimsForAnchor implements enrichment.ClaimReader: the claims persisted for a
+// record. It finds the record's job(s) and returns their stored claims (replace-by-
+// job means at most one live output set per job).
+func (s *Store) ClaimsForAnchor(ctx context.Context, anchor memory.Anchor) ([]enrichment.Claim, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []enrichment.Claim
+	for id, j := range s.jobs {
+		if j.Key.Anchor == anchor {
+			out = append(out, s.out[id].ex.Claims...)
+		}
+	}
+	return out, nil
+}
+
 // --- inspection (test-only; not part of the enrichment.Store port) ---
 
 // Job returns the job by id (for tests).

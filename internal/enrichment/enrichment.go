@@ -23,7 +23,9 @@ import (
 type JobType string
 
 const (
-	JobExtract JobType = "extract"
+	JobExtract  JobType = "extract"  // enrichd: entity/claim/relation extraction (Phase 3)
+	JobCausal   JobType = "causal"   // causald: deferred/out-of-order back-reference + continuation work (Phase 4)
+	JobRevision JobType = "revision" // beliefd: claim promotion + supersession (Phase 4)
 )
 
 // JobStatus is the lifecycle of an enrichment_jobs row.
@@ -103,6 +105,13 @@ const (
 	EventEntitiesExtracted  GraphSyncEventType = "entities_extracted"
 	EventClaimsExtracted    GraphSyncEventType = "claims_extracted"
 	EventRelationsExtracted GraphSyncEventType = "relations_extracted"
+	// Phase 4 producers. Unlike the enrichd events (whose payload is a count and
+	// whose rows graphd joins by source_job_id), these carry a SELF-SUFFICIENT
+	// payload with both endpoints' full anchor-invariant fields, so graphd writes
+	// the graph without resolving anything (spec §5.2a).
+	EventCausalLinkCreated GraphSyncEventType = "causal_link_created" // causald
+	EventSupersedes        GraphSyncEventType = "supersedes"          // beliefd
+	EventRevises           GraphSyncEventType = "revises"             // beliefd
 )
 
 // GraphSyncEvent is one outbox row (graph_sync_events). enrichd emits it in the
@@ -111,6 +120,16 @@ const (
 type GraphSyncEvent struct {
 	Type    GraphSyncEventType
 	Payload []byte
+}
+
+// ClaimReader reads persisted extracted_claims for a record. It is a SEPARATE
+// capability from the write Store (Phase 3 had no reader); Phase-4 beliefd consumes
+// it to promote claims into assertions. mem and postgres enrichment stores implement
+// it alongside Store.
+type ClaimReader interface {
+	// ClaimsForAnchor returns the extracted_claims persisted for a record, or an
+	// empty slice if none (e.g. extraction produced no claims, or hasn't run yet).
+	ClaimsForAnchor(ctx context.Context, anchor memory.Anchor) ([]Claim, error)
 }
 
 // Extractor is the structured-extraction port. Version is part of the job key, so
