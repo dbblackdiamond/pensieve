@@ -20,13 +20,22 @@ import (
 	"github.com/dbblackdiamond/pensieve/internal/meta"
 )
 
+// outboxPutter is the optional shared graph-sync outbox (graphsync.MemOutbox).
+type outboxPutter interface {
+	Put(anchor memory.Anchor, participantID uuid.UUID, evs []enrichment.GraphSyncEvent)
+}
+
 // Store is a concurrency-safe in-memory causal store.
 type Store struct {
 	mu     sync.Mutex
 	meta   meta.Store // owns the causal_link_status write (single-writer rule, §4.4)
 	links  map[uuid.UUID]causal.Link
 	events []storedEvent
+	outbox outboxPutter
 }
+
+// SetOutbox wires the shared graph-sync outbox (cli/local.go).
+func (s *Store) SetOutbox(o outboxPutter) { s.outbox = o }
 
 type storedEvent struct {
 	event  enrichment.GraphSyncEvent
@@ -58,8 +67,12 @@ func (s *Store) WriteLinks(ctx context.Context, anchor memory.Anchor, links []ca
 	for _, e := range events {
 		s.events = append(s.events, storedEvent{event: e, anchor: anchor})
 	}
+	outbox := s.outbox
 	s.mu.Unlock()
 
+	if outbox != nil && len(events) > 0 {
+		outbox.Put(anchor, participantOf(links), events)
+	}
 	// Single-writer: the substrate adapter owns the freshness column.
 	return s.meta.SetStageStatus(ctx, anchor, meta.StageCausal, meta.StatusDone, "")
 }
@@ -110,6 +123,15 @@ func (s *Store) Chain(ctx context.Context, seed memory.Anchor, opts causal.Chain
 		}
 	}
 	return out, nil
+}
+
+// participantOf returns the participant of a link batch (all links of one source
+// share its participant).
+func participantOf(links []causal.Link) uuid.UUID {
+	if len(links) > 0 {
+		return links[0].ParticipantID
+	}
+	return uuid.Nil
 }
 
 // sortLinks gives a deterministic walk order (earliest target first, then id).

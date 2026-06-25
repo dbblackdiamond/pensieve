@@ -311,7 +311,7 @@ func (d *Daemon) supersede(ctx context.Context, rec *memory.TimelineRecord, old,
 		Confidence:     old.Confidence,
 		CreatedAt:      d.clock().UTC(),
 	}
-	events := []enrichment.GraphSyncEvent{beliefEvent(enrichment.EventSupersedes, newA, &old.ClaimID)}
+	events := []enrichment.GraphSyncEvent{beliefEvent(enrichment.EventSupersedes, newA, &old)}
 	return d.store.Supersede(ctx, rec.Anchor(), old.ClaimID, decisionTime, newA, rev, events)
 }
 
@@ -366,7 +366,10 @@ func filterByConfidence(claims []enrichment.Claim, min float64) []enrichment.Cla
 	return out
 }
 
-func beliefEvent(t enrichment.GraphSyncEventType, a belief.Assertion, supersededClaim *uuid.UUID) enrichment.GraphSyncEvent {
+// beliefEvent builds a self-sufficient graph-sync event (§5.2a): the (new) claim
+// node anchored at its source, plus — for a supersession — the superseded claim's id
+// AND anchor, so graphd can anchor BOTH endpoints of the supersedes edge.
+func beliefEvent(t enrichment.GraphSyncEventType, a belief.Assertion, old *belief.Assertion) enrichment.GraphSyncEvent {
 	payload := map[string]any{
 		"claim_id":  a.ClaimID.String(),
 		"subject":   a.Subject,
@@ -377,8 +380,12 @@ func beliefEvent(t enrichment.GraphSyncEventType, a belief.Assertion, superseded
 			"ts_micros": a.Source.TSMicros,
 		},
 	}
-	if supersededClaim != nil {
-		payload["superseded_claim_id"] = supersededClaim.String()
+	if old != nil {
+		payload["superseded_claim_id"] = old.ClaimID.String()
+		payload["superseded_source"] = map[string]any{
+			"record_id": old.Source.RecordID.String(),
+			"ts_micros": old.Source.TSMicros,
+		}
 	}
 	b, _ := json.Marshal(payload)
 	return enrichment.GraphSyncEvent{Type: t, Payload: b}

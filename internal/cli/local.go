@@ -1,17 +1,25 @@
 package cli
 
 import (
+	"github.com/dbblackdiamond/pensieve/internal/beliefd"
+	"github.com/dbblackdiamond/pensieve/internal/causald"
+	causalrules "github.com/dbblackdiamond/pensieve/internal/causald/detector/rules"
 	"github.com/dbblackdiamond/pensieve/internal/embedd"
 	"github.com/dbblackdiamond/pensieve/internal/embedd/embedder/stub"
 	"github.com/dbblackdiamond/pensieve/internal/enrichd"
 	extractstub "github.com/dbblackdiamond/pensieve/internal/enrichd/extractor/stub"
 	"github.com/dbblackdiamond/pensieve/internal/episoded"
 	"github.com/dbblackdiamond/pensieve/internal/episoded/detector/rules"
+	"github.com/dbblackdiamond/pensieve/internal/graphd"
+	"github.com/dbblackdiamond/pensieve/internal/graphsync"
 	"github.com/dbblackdiamond/pensieve/internal/ingestd"
 	"github.com/dbblackdiamond/pensieve/internal/memoryapi"
 	"github.com/dbblackdiamond/pensieve/internal/queue/memq"
+	beliefmem "github.com/dbblackdiamond/pensieve/internal/repo/belief/mem"
+	causalmem "github.com/dbblackdiamond/pensieve/internal/repo/causal/mem"
 	enmem "github.com/dbblackdiamond/pensieve/internal/repo/enrichment/mem"
 	epmem "github.com/dbblackdiamond/pensieve/internal/repo/episode/mem"
+	graphmem "github.com/dbblackdiamond/pensieve/internal/repo/graph/mem"
 	memmeta "github.com/dbblackdiamond/pensieve/internal/repo/meta/mem"
 	memsem "github.com/dbblackdiamond/pensieve/internal/repo/semantic/mem"
 	memledger "github.com/dbblackdiamond/pensieve/internal/repo/timeline/mem"
@@ -33,6 +41,15 @@ func runLocal() error {
 	episodeStore := epmem.New()
 	semanticStore := memsem.New()
 	enrichStore := enmem.New(procStore)
+	// Phase 4 companion stores + the shared graph-sync outbox (the in-memory stand-in
+	// for the single graph_sync_events table the producers write and graphd drains).
+	outbox := graphsync.NewMemOutbox()
+	enrichStore.SetOutbox(outbox)
+	causalStore := causalmem.New(procStore)
+	causalStore.SetOutbox(outbox)
+	beliefStore := beliefmem.New(procStore)
+	beliefStore.SetOutbox(outbox)
+	graphStore := graphmem.New()
 	q := memq.New()
 	embedder := stub.New(cfg.EmbeddingDim)
 
@@ -49,6 +66,15 @@ func runLocal() error {
 	enrichers := enrichd.New(enrichd.Config{
 		Consumer: q, Resolver: ledger, Extractor: extractstub.New(), Store: enrichStore,
 	})
+	// Phase 4 daemons: causal linking, belief promotion/supersession, graph sync.
+	causals := causald.New(causald.Config{
+		Consumer: q, Timeline: ledger, Episodes: episodeStore, Store: causalStore,
+		Proc: procStore, Detector: causalrules.New(),
+	})
+	beliefs := beliefd.New(beliefd.Config{
+		Consumer: q, Timeline: ledger, Claims: enrichStore, Store: beliefStore, Proc: procStore,
+	})
+	graphs := graphd.New(graphd.Config{Outbox: outbox, Graph: graphStore, Proc: procStore})
 
-	return serve(cfg, svc, procStore, episodes, embeds, enrichers)
+	return serve(cfg, svc, procStore, episodes, embeds, enrichers, causals, beliefs, graphs)
 }

@@ -10,6 +10,20 @@ revision), §21.3 / §21.5 (causal aggressiveness, graph scope);
 belief); `docs/specs/2026-06-18-phase-3-enrichment-substrate.md` (the substrate this phase consumes);
 `docs/specs/2026-06-16-implementation-plan.md` §7.
 
+> **Implementation status (2026-06-25 — `make local` path complete & green).** Built and unit-tested:
+> migration 004 + meta stages/columns + constants + freshness fields (P4-1); the `causal` store + `causaltest`
+> + `causald` (fast-path rules detector, ledger-first deterministic-id writes, cold-path Revisit healing
+> out-of-order targets, bounded/cycle-safe chain replay — P4-2..P4-6, mem); the `belief` store +
+> `assertiontest` + `beliefd` (extraction-gated promotion, functional-predicate supersession, bi-temporal
+> reads — P4-11a/P4-12/P4-14/P4-15, mem); the `graph` store + `graphtest` + the shared `graphsync` outbox +
+> `graphd` drainer (anchor invariant, §5.2a payload contract, aggregate `graph_sync_status` flip — P4-7/P4-10,
+> mem). All three daemons are wired into `cli/local.go` and verified end-to-end (ingest → causal_link_created
+> over REST). **Deferred (integration-gated / follow-on):** Postgres adapters for `causal`/`belief` + a
+> Postgres `graphsync` outbox reader, `cli/dev.go` Phase-4 wiring (P4-1 dev); the **Neo4j** `GraphStore`
+> adapter + testcontainers multi-hop suite (P4-8/P4-9); the real **LLM** causal/supersession detectors (P4-11);
+> the **supersession precision/recall eval harness** (P4-13). Entity-resolution for supersession is an MVP
+> string-normalization stand-in (§7.2).
+
 > **Dependency note (corrected against implemented Phase 3 — §13/F1).** Phase 4 is the first set of
 > *consumers* of the Phase 3 shared enrichment substrate (migration `003_enrichment_substrate`:
 > `enrichment_jobs`, `extracted_*`, the `graph_sync_events` outbox, the empty-until-now `causal_links`). The

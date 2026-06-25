@@ -20,6 +20,11 @@ import (
 	"github.com/dbblackdiamond/pensieve/internal/meta"
 )
 
+// outboxPutter is the optional shared graph-sync outbox (graphsync.MemOutbox).
+type outboxPutter interface {
+	Put(anchor memory.Anchor, participantID uuid.UUID, evs []enrichment.GraphSyncEvent)
+}
+
 // Store is a concurrency-safe in-memory assertion store.
 type Store struct {
 	mu         sync.Mutex
@@ -27,7 +32,11 @@ type Store struct {
 	assertions map[uuid.UUID]belief.Assertion
 	revisions  map[uuid.UUID]belief.Revision
 	events     []enrichment.GraphSyncEvent
+	outbox     outboxPutter
 }
+
+// SetOutbox wires the shared graph-sync outbox (cli/local.go).
+func (s *Store) SetOutbox(o outboxPutter) { s.outbox = o }
 
 // New returns an empty in-memory assertion store.
 func New(metaStore meta.Store) *Store {
@@ -51,7 +60,11 @@ func (s *Store) PromoteClaim(ctx context.Context, sourceAnchor memory.Anchor, a 
 		s.revisions[rev.RevisionID] = rev
 	}
 	s.events = append(s.events, events...)
+	outbox := s.outbox
 	s.mu.Unlock()
+	if outbox != nil {
+		outbox.Put(sourceAnchor, a.ParticipantID, events)
+	}
 	return s.meta.SetStageStatus(ctx, sourceAnchor, meta.StageBelief, meta.StatusDone, "")
 }
 
@@ -78,7 +91,11 @@ func (s *Store) Supersede(ctx context.Context, sourceAnchor memory.Anchor, oldCl
 		s.revisions[rev.RevisionID] = rev
 	}
 	s.events = append(s.events, events...)
+	outbox := s.outbox
 	s.mu.Unlock()
+	if outbox != nil {
+		outbox.Put(sourceAnchor, a.ParticipantID, events)
+	}
 	return s.meta.SetStageStatus(ctx, sourceAnchor, meta.StageBelief, meta.StatusDone, "")
 }
 

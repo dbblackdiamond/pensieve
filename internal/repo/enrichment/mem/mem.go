@@ -28,15 +28,26 @@ type outputs struct {
 	events []enrichment.GraphSyncEvent
 }
 
+// outboxPutter is the optional shared graph-sync outbox (graphsync.MemOutbox). When
+// set, WriteExtraction also publishes its events there so graphd drains one stream.
+type outboxPutter interface {
+	Put(anchor memory.Anchor, participantID uuid.UUID, evs []enrichment.GraphSyncEvent)
+}
+
 // Store is a concurrency-safe in-memory enrichment substrate.
 type Store struct {
-	mu    sync.Mutex
-	meta  meta.Store // owns the extraction_status write (single-writer rule, §4.4)
-	jobs  map[uuid.UUID]*enrichment.Job
-	byKey map[enrichment.JobKey]uuid.UUID
-	out   map[uuid.UUID]outputs // keyed by source job id (replace-by-job)
-	clock func() time.Time
+	mu     sync.Mutex
+	meta   meta.Store // owns the extraction_status write (single-writer rule, §4.4)
+	jobs   map[uuid.UUID]*enrichment.Job
+	byKey  map[enrichment.JobKey]uuid.UUID
+	out    map[uuid.UUID]outputs // keyed by source job id (replace-by-job)
+	outbox outboxPutter          // optional shared graph-sync outbox (nil in Phase-3 tests)
+	clock  func() time.Time
 }
+
+// SetOutbox wires the shared graph-sync outbox (cli/local.go). Optional: nil leaves
+// events stored only internally (the Phase-3 default, exercised by enrichtest).
+func (s *Store) SetOutbox(o outboxPutter) { s.outbox = o }
 
 // New returns an empty in-memory enrichment store. meta is where the
 // extraction_status stage status is written (the same row InitProcessing created).
@@ -119,8 +130,13 @@ func (s *Store) WriteExtraction(ctx context.Context, jobID uuid.UUID, anchor mem
 	j.LeaseExpiresAt = time.Time{}
 	j.LastError = ""
 	j.UpdatedAt = s.clock().UTC()
+	pid := j.ParticipantID
+	outbox := s.outbox
 	s.mu.Unlock()
 
+	if outbox != nil {
+		outbox.Put(anchor, pid, events) // publish to the shared outbox for graphd
+	}
 	// Single-writer: the substrate adapter owns the freshness column.
 	return s.meta.SetStageStatus(ctx, anchor, meta.StageExtraction, meta.StatusDone, "")
 }
