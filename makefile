@@ -60,6 +60,13 @@ docker-compose: ## bring up dev dependencies (TimescaleDB, QuestDB)
 docker-compose-down: ## tear down dev dependencies
 	docker compose -f $(COMPOSE_FILE) down
 
+.PHONY: reset
+reset: ## reset the dev environment
+	make docker-compose-down
+	make docker-compose
+	make migrate
+	make dev
+
 .PHONY: migrate
 migrate: ## run database migrations up
 	PENSIEVE_POSTGRES_CONNSTR="$(POSTGRES_URL)" go run ./cmd/pensieve migrate up

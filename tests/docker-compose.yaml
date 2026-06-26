@@ -32,3 +32,22 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  # Neo4j: the Phase-4 graph projection (Bolt on 7687, browser console on 7474).
+  # graphd drains the graph_sync_events outbox into here when PENSIEVE_NEO4J_URI is
+  # set. Credentials match the (commented) PENSIEVE_NEO4J_* defaults in configs/dev.env
+  # (neo4j / pensieve) — uncomment those to point `make dev` at this instance.
+  neo4j:
+    image: neo4j:5
+    environment:
+      NEO4J_AUTH: neo4j/pensieve
+      # Modest page cache so the dev stack stays light (mirrors the test container).
+      NEO4J_server_memory_pagecache_size: 256M
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p pensieve 'RETURN 1' || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
