@@ -25,18 +25,36 @@ type fakeServer struct {
 	defaultDim int32
 	vector     []float32
 
-	mu        sync.Mutex
-	lastModel string // model the server was last asked to use
+	// perInput, when set, returns the vector for input i (for chunking tests); else
+	// every input gets f.vector.
+	perInput func(i int) []float32
+
+	mu         sync.Mutex
+	lastModel  string   // model the server was last asked to use
+	lastInputs []string // the inputs (chunks) the server last received
 }
 
 func (f *fakeServer) CreateEmbedding(_ context.Context, req *embeddingpb.CreateEmbeddingRequest) (*embeddingpb.CreateEmbeddingResponse, error) {
 	f.mu.Lock()
 	f.lastModel = req.GetModel()
+	f.lastInputs = req.GetInput()
 	f.mu.Unlock()
-	return &embeddingpb.CreateEmbeddingResponse{
-		Embeddings: []*embeddingpb.EmbeddingResult{{Embedding: f.vector}},
-		Model:      f.respModel,
-	}, nil
+	// One embedding per input, mirroring the real batched embeddings API.
+	out := make([]*embeddingpb.EmbeddingResult, len(req.GetInput()))
+	for i := range req.GetInput() {
+		v := f.vector
+		if f.perInput != nil {
+			v = f.perInput(i)
+		}
+		out[i] = &embeddingpb.EmbeddingResult{Embedding: v}
+	}
+	return &embeddingpb.CreateEmbeddingResponse{Embeddings: out, Model: f.respModel}, nil
+}
+
+func (f *fakeServer) inputsSeen() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lastInputs
 }
 
 func (f *fakeServer) lastModelSeen() string {
@@ -103,6 +121,50 @@ func TestEmbedWithExplicitModel(t *testing.T) {
 	if e.Dim() != 4 {
 		t.Fatalf("dim = %d, want 4 (learned from first embed)", e.Dim())
 	}
+}
+
+// TestEmbedChunksLongTextAndPools verifies that text exceeding the token budget is
+// split into multiple bounded inputs on the wire (so the model's context limit is not
+// tripped) and the per-chunk vectors are mean-pooled + L2-normalized into one vector.
+func TestEmbedChunksLongTextAndPools(t *testing.T) {
+	ctx := context.Background()
+	// Every chunk embeds to [3,4] (norm 5); the pooled+normalized result must be unit.
+	srv := &fakeServer{respModel: "m", perInput: func(int) []float32 { return []float32{3, 4} }}
+	client := dial(t, srv)
+
+	e, err := embeddingsvc.New(ctx, client, "m", embeddingsvc.WithMaxTokens(4)) // tiny budget
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	text := "alpha beta gamma delta epsilon zeta eta theta iota kappa"
+	vec, err := e.Embed(ctx, text)
+	if err != nil {
+		t.Fatalf("embed: %v", err)
+	}
+
+	// The request was chunked: the server saw more than one input.
+	if n := len(srv.inputsSeen()); n < 2 {
+		t.Fatalf("server saw %d inputs, want >1 (text should have chunked)", n)
+	}
+	// Each chunk fits the conservative budget.
+	budget := 4.0 * 3 * 0.9
+	maxChars := int(budget)
+	for i, in := range srv.inputsSeen() {
+		if len([]rune(in)) > maxChars {
+			t.Fatalf("input chunk %d (%q) exceeds %d runes", i, in, maxChars)
+		}
+	}
+	// Pooled + normalized: mean of identical [3,4] is [3,4], normalized to [0.6,0.8].
+	if len(vec) != 2 || abs(vec[0]-0.6) > 1e-6 || abs(vec[1]-0.8) > 1e-6 {
+		t.Fatalf("pooled vector = %v, want unit-norm [0.6 0.8]", vec)
+	}
+}
+
+func abs(f float32) float32 {
+	if f < 0 {
+		return -f
+	}
+	return f
 }
 
 func TestNewResolvesDefaultModel(t *testing.T) {

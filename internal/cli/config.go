@@ -69,6 +69,11 @@ type Config struct {
 	// EmbeddingModel is the embedding model to request (PENSIEVE_EMBEDDING_MODEL).
 	// Empty means use the service's advertised default model.
 	EmbeddingModel string
+	// EmbeddingMaxTokens is the embedding model's maximum input context in tokens
+	// (PENSIEVE_EMBEDDING_MAX_TOKENS, default 512). Text longer than this is split
+	// into chunks that each fit, embedded, and mean-pooled into one record vector —
+	// so a long turn no longer fails the model's context limit.
+	EmbeddingMaxTokens int
 	// EmbeddingInsecure uses a plaintext gRPC connection to the embedding service
 	// (PENSIEVE_EMBEDDING_INSECURE, default true). Set to false to use TLS when the
 	// service is reached across a network boundary (staging/prod).
@@ -125,6 +130,7 @@ func LoadConfig() *Config {
 		EmbeddingDim:       envInt("PENSIEVE_EMBEDDING_DIM", 384),
 		EmbeddingAddr:      os.Getenv("PENSIEVE_EMBEDDING_ADDR"),
 		EmbeddingModel:     os.Getenv("PENSIEVE_EMBEDDING_MODEL"),
+		EmbeddingMaxTokens: envInt("PENSIEVE_EMBEDDING_MAX_TOKENS", 512),
 		EmbeddingInsecure:  envBool("PENSIEVE_EMBEDDING_INSECURE", true),
 		EpisodeIdleTimeout: envDuration("PENSIEVE_EPISODE_IDLE_TIMEOUT", 30*time.Minute),
 		ExtractBaseURL:     os.Getenv("PENSIEVE_EXTRACT_BASE_URL"),

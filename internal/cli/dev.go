@@ -223,12 +223,13 @@ func newEmbedder(ctx context.Context, cfg *Config) (embedd.Embedder, func(), err
 	if err != nil {
 		return nil, nil, fmt.Errorf("dev: configure embedding client %q: %w", cfg.EmbeddingAddr, err)
 	}
-	e, err := embeddingsvc.New(ctx, embeddingpb.NewEmbeddingClient(conn), cfg.EmbeddingModel)
+	e, err := embeddingsvc.New(ctx, embeddingpb.NewEmbeddingClient(conn), cfg.EmbeddingModel,
+		embeddingsvc.WithMaxTokens(cfg.EmbeddingMaxTokens))
 	if err != nil {
 		_ = conn.Close()
 		return nil, nil, fmt.Errorf("dev: embedding service: %w", err)
 	}
-	log.Info("embedder: embedding service", "addr", cfg.EmbeddingAddr, "model", e.ModelVersion())
+	log.Info("embedder: embedding service", "addr", cfg.EmbeddingAddr, "model", e.ModelVersion(), "max_tokens", cfg.EmbeddingMaxTokens)
 	return e, func() { _ = conn.Close() }, nil
 }
 

@@ -8,9 +8,22 @@ package embeddingsvc
 import (
 	"context"
 	"fmt"
+	"math"
+	"strings"
 	"sync"
 
 	embeddingpb "example.com/embedding/v1alpha1"
+)
+
+// Chunking defaults. The embedding model has a hard token-context limit; text longer
+// than it is split into chunks that each fit. We have no tokenizer here, so chunk by a
+// CONSERVATIVE character budget: approxCharsPerToken is a lower bound (English averages
+// ~4 chars/token, token-dense text ~3), and tokenSafetyMargin keeps chunks comfortably
+// under the limit — both biased so an estimated-fitting chunk really does fit.
+const (
+	defaultMaxTokens    = 512
+	approxCharsPerToken = 3
+	tokenSafetyMargin   = 0.9
 )
 
 // Embedder calls the embedding service to turn text into a vector.
@@ -23,17 +36,34 @@ type Embedder struct {
 	client       embeddingpb.EmbeddingClient
 	model        string // the model requested on every call (immutable after New)
 	modelVersion string // stamped on stored vectors (immutable after New; == model)
+	maxTokens    int    // model context limit; text longer than this is chunked
 
 	mu  sync.Mutex
 	dim int // resolved at New (default-model path) or lazily from the first response
+}
+
+// Option configures an Embedder at New.
+type Option func(*Embedder)
+
+// WithMaxTokens sets the model's input token limit used for chunking (default 512).
+// A non-positive value keeps the default.
+func WithMaxTokens(n int) Option {
+	return func(e *Embedder) {
+		if n > 0 {
+			e.maxTokens = n
+		}
+	}
 }
 
 // New builds an Embedder over an embedding-service client. If model is empty it
 // resolves the service's default model via ListModels (and records that model's
 // dimension); a non-empty model is used as-is (its dimension is learned lazily on
 // the first Embed). It errors only when the model cannot be determined.
-func New(ctx context.Context, client embeddingpb.EmbeddingClient, model string) (*Embedder, error) {
-	e := &Embedder{client: client, model: model, modelVersion: model}
+func New(ctx context.Context, client embeddingpb.EmbeddingClient, model string, opts ...Option) (*Embedder, error) {
+	e := &Embedder{client: client, model: model, modelVersion: model, maxTokens: defaultMaxTokens}
+	for _, opt := range opts {
+		opt(e)
+	}
 	if model == "" {
 		resp, err := client.ListModels(ctx, &embeddingpb.ListModelsRequest{})
 		if err != nil {
@@ -57,21 +87,36 @@ func New(ctx context.Context, client embeddingpb.EmbeddingClient, model string) 
 	return e, nil
 }
 
-// Embed returns the embedding of text. It records the vector dimension on first
-// success (so Dim reflects reality); the model identifier is fixed at New.
+// Embed returns the embedding of text. Text longer than the model's token limit is
+// split into chunks that each fit, embedded in one batched request, and mean-pooled
+// (then L2-normalized) into a single record vector — so a long turn no longer trips the
+// model's context limit. Short text takes the single-input path unchanged. It records
+// the vector dimension on first success; the model identifier is fixed at New.
 func (e *Embedder) Embed(ctx context.Context, text string) ([]float32, error) {
+	chunks := chunkByTokens(text, e.maxTokens)
 	resp, err := e.client.CreateEmbedding(ctx, &embeddingpb.CreateEmbeddingRequest{
-		Input: []string{text},
+		Input: chunks,
 		Model: e.model,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("embeddingsvc: create embedding: %w", err)
 	}
 	embs := resp.GetEmbeddings()
-	if len(embs) == 0 || len(embs[0].GetEmbedding()) == 0 {
-		return nil, fmt.Errorf("embeddingsvc: empty embedding for model %q", e.model)
+	if len(embs) < len(chunks) {
+		return nil, fmt.Errorf("embeddingsvc: model %q returned %d embeddings for %d chunks", e.model, len(embs), len(chunks))
 	}
-	vec := embs[0].GetEmbedding()
+	vecs := make([][]float32, 0, len(chunks))
+	for i := range chunks {
+		v := embs[i].GetEmbedding()
+		if len(v) == 0 {
+			return nil, fmt.Errorf("embeddingsvc: empty embedding for model %q", e.model)
+		}
+		vecs = append(vecs, v)
+	}
+	vec := vecs[0]
+	if len(vecs) > 1 {
+		vec = l2normalize(meanPool(vecs))
+	}
 
 	e.mu.Lock()
 	if e.dim == 0 {
@@ -79,6 +124,109 @@ func (e *Embedder) Embed(ctx context.Context, text string) ([]float32, error) {
 	}
 	e.mu.Unlock()
 	return vec, nil
+}
+
+// chunkByTokens splits text into chunks that each fit under maxTokens, estimated by a
+// conservative character budget (no tokenizer is available here). It packs on
+// whitespace boundaries and hard-splits any single over-long run of non-space runes.
+// Text that already fits is returned as a single chunk (the common case), unchanged.
+func chunkByTokens(text string, maxTokens int) []string {
+	if maxTokens <= 0 {
+		maxTokens = defaultMaxTokens
+	}
+	maxChars := int(float64(maxTokens) * approxCharsPerToken * tokenSafetyMargin)
+	if maxChars < 1 {
+		maxChars = 1
+	}
+	if len([]rune(text)) <= maxChars {
+		return []string{text}
+	}
+
+	var chunks []string
+	var b strings.Builder
+	bLen := 0
+	flush := func() {
+		if bLen > 0 {
+			chunks = append(chunks, b.String())
+			b.Reset()
+			bLen = 0
+		}
+	}
+	for _, word := range strings.Fields(text) {
+		wr := []rune(word)
+		if len(wr) > maxChars {
+			// A single token longer than the budget (e.g. a URL): hard-split by runes.
+			flush()
+			for i := 0; i < len(wr); i += maxChars {
+				end := i + maxChars
+				if end > len(wr) {
+					end = len(wr)
+				}
+				chunks = append(chunks, string(wr[i:end]))
+			}
+			continue
+		}
+		add := len(wr)
+		if bLen > 0 {
+			add++ // joining space
+		}
+		if bLen+add > maxChars {
+			flush()
+		}
+		if bLen > 0 {
+			b.WriteByte(' ')
+			bLen++
+		}
+		b.WriteString(word)
+		bLen += len(wr)
+	}
+	flush()
+	if len(chunks) == 0 {
+		return []string{text}
+	}
+	return chunks
+}
+
+// meanPool returns the element-wise mean of the chunk vectors (a single doc vector from
+// per-chunk embeddings). Vectors of a divergent dimension are skipped defensively.
+func meanPool(vecs [][]float32) []float32 {
+	dim := len(vecs[0])
+	out := make([]float32, dim)
+	n := 0
+	for _, v := range vecs {
+		if len(v) != dim {
+			continue
+		}
+		for i := range v {
+			out[i] += v[i]
+		}
+		n++
+	}
+	if n > 0 {
+		inv := float32(1) / float32(n)
+		for i := range out {
+			out[i] *= inv
+		}
+	}
+	return out
+}
+
+// l2normalize scales v to unit length so pooled vectors stay comparable under cosine
+// similarity (the model's chunk vectors are unit-norm; their mean is not). A zero
+// vector is returned unchanged.
+func l2normalize(v []float32) []float32 {
+	var sum float64
+	for _, x := range v {
+		sum += float64(x) * float64(x)
+	}
+	if sum == 0 {
+		return v
+	}
+	inv := float32(1 / math.Sqrt(sum))
+	for i := range v {
+		v[i] *= inv
+	}
+	return v
 }
 
 // ModelVersion returns the embedding model identifier, stamped on stored vectors
