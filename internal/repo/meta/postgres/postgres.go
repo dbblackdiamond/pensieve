@@ -149,6 +149,48 @@ func (s *Store) ListPending(ctx context.Context, stage meta.Stage, limit int) ([
 	return out, rows.Err()
 }
 
+// ListPendingReady implements meta.Store: records pending `stage` whose `dependsOn`
+// stage is already done, oldest first. This is the non-starving sweep — records still
+// blocked upstream are excluded by the query, so they cannot fill the limit window and
+// shadow records that are ready to process.
+func (s *Store) ListPendingReady(ctx context.Context, stage, dependsOn meta.Stage, limit int) ([]memory.Anchor, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	col, err := statusColumn(stage)
+	if err != nil {
+		return nil, err
+	}
+	depCol, err := statusColumn(dependsOn)
+	if err != nil {
+		return nil, err
+	}
+	q := fmt.Sprintf(`
+		SELECT timeline_record_id, ts_micros FROM processing_state
+		WHERE %s = 'pending' AND %s = 'done'
+		ORDER BY ts_micros, timeline_record_id
+		LIMIT $1`, col, depCol)
+	rows, err := s.pool.Query(ctx, q, limit)
+	if err != nil {
+		return nil, fmt.Errorf("postgres list pending ready: %w", err)
+	}
+	defer rows.Close()
+	var out []memory.Anchor
+	for rows.Next() {
+		var idStr string
+		var micros int64
+		if err := rows.Scan(&idStr, &micros); err != nil {
+			return nil, err
+		}
+		a, err := anchorFromText(idStr, micros)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 func scanState(row pgx.Row) (meta.ProcessingState, memory.Anchor, error) {
 	var (
 		idStr                                       string

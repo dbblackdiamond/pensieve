@@ -21,6 +21,7 @@ func RunSuite(t *testing.T, newStore func(t *testing.T) meta.Store) {
 	t.Run("SetStageStatus", func(t *testing.T) { testSetStageStatus(t, newStore(t)) })
 	t.Run("OldestPending", func(t *testing.T) { testOldestPending(t, newStore(t)) })
 	t.Run("ListPending", func(t *testing.T) { testListPending(t, newStore(t)) })
+	t.Run("ListPendingReadyExcludesBlockedAndStarvation", func(t *testing.T) { testListPendingReady(t, newStore(t)) })
 	t.Run("EpisodeStageIsIndependent", func(t *testing.T) { testEpisodeStage(t, newStore(t)) })
 	t.Run("EnrichmentStagesDefaultPendingAndIndependent", func(t *testing.T) { testEnrichmentStages(t, newStore(t)) })
 }
@@ -190,6 +191,44 @@ func testListPending(t *testing.T, s meta.Store) {
 	limited, _ := s.ListPending(ctx, meta.StageVector, 2)
 	if len(limited) != 2 {
 		t.Fatalf("limit not honored: got %d", len(limited))
+	}
+}
+
+// testListPendingReady pins the non-starvation property beliefd relies on: a record
+// pending the downstream stage but still BLOCKED upstream is excluded, so an OLDER
+// blocked record cannot fill the window and shadow a NEWER ready one.
+func testListPendingReady(t *testing.T, s meta.Store) {
+	ctx := context.Background()
+	// older (blocked): extraction still pending. newer (ready): extraction done.
+	blocked := anchorAt(0)
+	ready := anchorAt(1)
+	mustInit(t, s, blocked)
+	mustInit(t, s, ready)
+	if err := s.SetStageStatus(ctx, ready, meta.StageExtraction, meta.StatusDone, ""); err != nil {
+		t.Fatalf("set ready extraction done: %v", err)
+	}
+	// A plain belief-pending list returns BOTH (both belief-pending), oldest first —
+	// so with limit 1 it would return only the blocked one (the starvation bug).
+	plain, _ := s.ListPending(ctx, meta.StageBelief, 1)
+	if len(plain) != 1 || plain[0] != blocked {
+		t.Fatalf("precondition: ListPending(belief,1) = %v, want [blocked] (oldest)", plain)
+	}
+	// ListPendingReady excludes the blocked record entirely, so the ready one surfaces
+	// even though it is newer — no starvation.
+	got, err := s.ListPendingReady(ctx, meta.StageBelief, meta.StageExtraction, 1)
+	if err != nil {
+		t.Fatalf("list pending ready: %v", err)
+	}
+	if len(got) != 1 || got[0] != ready {
+		t.Fatalf("ListPendingReady = %v, want [ready] (blocked excluded, no starvation)", got)
+	}
+	// Once the blocked record's extraction completes, it too becomes ready.
+	if err := s.SetStageStatus(ctx, blocked, meta.StageExtraction, meta.StatusDone, ""); err != nil {
+		t.Fatalf("unblock: %v", err)
+	}
+	got, _ = s.ListPendingReady(ctx, meta.StageBelief, meta.StageExtraction, 10)
+	if len(got) != 2 {
+		t.Fatalf("after unblock ListPendingReady = %d, want 2", len(got))
 	}
 }
 

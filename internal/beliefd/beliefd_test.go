@@ -140,6 +140,33 @@ func TestGateDefersUntilExtractionDone(t *testing.T) {
 	}
 }
 
+// TestSweepDoesNotStarveBehindBlockedRecord reproduces the dev-mode starvation: an
+// OLDER record whose extraction is still pending must not block the sweep from
+// promoting a NEWER record whose extraction is done. The dependency-aware sweep
+// (ListPendingReady) excludes the blocked record entirely, so the ready one promotes.
+func TestSweepDoesNotStarveBehindBlockedRecord(t *testing.T) {
+	f := newFixture(t)
+	blocked := f.appendTurn(t, 0, "I live in Paris.") // older, extraction NEVER completes
+	ready := f.appendTurn(t, 1, "I work at Anthropic.")
+	f.extract(t, ready, claim("user", "works_at", "Anthropic")) // newer, extraction done
+
+	if err := f.d.Sweep(context.Background()); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+
+	// The ready record promoted despite the older blocked one ahead of it.
+	if f.belief.AssertionCount() != 1 {
+		t.Fatalf("got %d assertions, want 1 (ready promoted, not starved)", f.belief.AssertionCount())
+	}
+	if st := f.beliefStatus(t, ready); st != meta.StatusDone {
+		t.Fatalf("ready belief_status = %q, want done", st)
+	}
+	// The blocked record is untouched (still pending; its extraction never finished).
+	if st := f.beliefStatus(t, blocked); st != meta.StatusPending {
+		t.Fatalf("blocked belief_status = %q, want pending (gated upstream)", st)
+	}
+}
+
 func TestSupersessionOfFunctionalPredicate(t *testing.T) {
 	f := newFixture(t)
 	a1 := f.appendTurn(t, 0, "I live in Paris.")

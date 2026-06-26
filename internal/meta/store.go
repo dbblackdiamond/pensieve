@@ -82,4 +82,12 @@ type Store interface {
 	// ListPending returns up to limit anchors still pending the given stage,
 	// oldest first. Backs reconciliation/backfill.
 	ListPending(ctx context.Context, stage Stage, limit int) ([]memory.Anchor, error)
+
+	// ListPendingReady returns up to limit anchors that are pending `stage` AND have
+	// `dependsOn` already done, oldest first. It is the dependency-aware sweep: a
+	// downstream stage (e.g. belief, which needs extraction) uses it so records still
+	// blocked upstream do NOT fill the window and starve records that are ready — the
+	// failure mode a plain ListPending(stage) sweep hits when older records are stuck
+	// upstream (the §13/F9 gate, made non-starving).
+	ListPendingReady(ctx context.Context, stage, dependsOn Stage, limit int) ([]memory.Anchor, error)
 }

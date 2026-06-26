@@ -55,7 +55,7 @@ type Timeline interface {
 type Processing interface {
 	GetProcessingState(ctx context.Context, anchors []memory.Anchor) (map[memory.Anchor]meta.ProcessingState, error)
 	SetStageStatus(ctx context.Context, anchor memory.Anchor, stage meta.Stage, status meta.StageStatus, errMsg string) error
-	ListPending(ctx context.Context, stage meta.Stage, limit int) ([]memory.Anchor, error)
+	ListPendingReady(ctx context.Context, stage, dependsOn meta.Stage, limit int) ([]memory.Anchor, error)
 }
 
 // Config wires the daemon's collaborators.
@@ -156,14 +156,19 @@ func (d *Daemon) sweepLoop(ctx context.Context) {
 	}
 }
 
-// Sweep re-processes belief-pending records. Exported so the deferral heal is
-// testable without the ticker.
+// Sweep re-processes belief-pending records whose extraction is DONE. Using the
+// dependency-aware ListPendingReady (not a plain ListPending(belief)) is what keeps the
+// sweep non-starving: records still blocked on extraction are excluded by the query, so
+// a backlog of extraction-pending records at the head of the timeline cannot fill the
+// limit window and shadow records that are ready to promote (the bug that left belief
+// stuck at 0 promotions behind a large extraction backlog). Exported so the deferral
+// heal is testable without the ticker.
 func (d *Daemon) Sweep(ctx context.Context) error {
-	pending, err := d.proc.ListPending(ctx, meta.StageBelief, defaultSweepLimit)
+	ready, err := d.proc.ListPendingReady(ctx, meta.StageBelief, meta.StageExtraction, defaultSweepLimit)
 	if err != nil {
 		return err
 	}
-	return d.processAnchors(ctx, pending)
+	return d.processAnchors(ctx, ready)
 }
 
 // ProcessBatch processes a batch of consumed tasks. Exported so tests can drive a

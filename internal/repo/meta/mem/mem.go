@@ -150,6 +150,34 @@ func (s *Store) ListPending(ctx context.Context, stage meta.Stage, limit int) ([
 	return pending, nil
 }
 
+func (s *Store) ListPendingReady(ctx context.Context, stage, dependsOn meta.Stage, limit int) ([]memory.Anchor, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		return nil, nil
+	}
+	s.mu.RLock()
+	ready := make([]memory.Anchor, 0)
+	for a, ps := range s.rows {
+		if statusFor(ps, stage) == meta.StatusPending && statusFor(ps, dependsOn) == meta.StatusDone {
+			ready = append(ready, a)
+		}
+	}
+	s.mu.RUnlock()
+
+	sort.Slice(ready, func(i, j int) bool {
+		if ready[i].TSMicros != ready[j].TSMicros {
+			return ready[i].TSMicros < ready[j].TSMicros
+		}
+		return ready[i].RecordID.String() < ready[j].RecordID.String()
+	})
+	if len(ready) > limit {
+		ready = ready[:limit]
+	}
+	return ready, nil
+}
+
 func statusFor(ps meta.ProcessingState, stage meta.Stage) meta.StageStatus {
 	switch stage {
 	case meta.StageEpisode:

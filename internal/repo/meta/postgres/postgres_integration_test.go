@@ -17,7 +17,13 @@ func TestPostgresMetaContract(t *testing.T) {
 	pool := pgtc.StartPgvector(t) // a plain Postgres instance
 	ctx := context.Background()
 
-	for _, name := range []string{"001_metadata.up.sql", "002_episodes_semantic.up.sql"} {
+	// All four migrations: the metatest suite exercises every stage column
+	// (extraction/graph_sync from 003, causal/belief from 004), and GetProcessingState
+	// SELECTs them all, so the full schema must be present.
+	for _, name := range []string{
+		"001_metadata.up.sql", "002_episodes_semantic.up.sql",
+		"003_enrichment_substrate.up.sql", "004_assertions.up.sql",
+	} {
 		up, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatalf("read migration %s: %v", name, err)
