@@ -150,11 +150,12 @@ func build(ev graphsync.Event) ([]graph.Node, []graph.Edge, error) {
 }
 
 type endpoint struct {
-	RecordID       string `json:"record_id"`
-	TSMicros       int64  `json:"ts_micros"`
-	ConversationID string `json:"conversation_id"`
-	TurnID         string `json:"turn_id"`
-	EpisodeID      string `json:"episode_id"`
+	RecordID       string  `json:"record_id"`
+	TSMicros       int64   `json:"ts_micros"`
+	Confidence     float64 `json:"confidence"`
+	ConversationID string  `json:"conversation_id"`
+	TurnID         string  `json:"turn_id"`
+	EpisodeID      string  `json:"episode_id"`
 }
 
 func (e endpoint) anchored(participant uuid.UUID, conf float64) (graph.Anchored, error) {
@@ -224,7 +225,7 @@ func buildBelief(ev graphsync.Event) ([]graph.Node, []graph.Edge, error) {
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		return nil, nil, fmt.Errorf("belief payload: %w", err)
 	}
-	srcA, err := p.Source.anchored(ev.ParticipantID, 0)
+	srcA, err := p.Source.anchored(ev.ParticipantID, p.Source.Confidence)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -232,7 +233,7 @@ func buildBelief(ev graphsync.Event) ([]graph.Node, []graph.Edge, error) {
 	nodes := []graph.Node{claimNode}
 	var edges []graph.Edge
 	if ev.Type == enrichment.EventSupersedes && p.SupersededClaimID != "" && p.SupersededSource != nil {
-		oldA, err := p.SupersededSource.anchored(ev.ParticipantID, 0)
+		oldA, err := p.SupersededSource.anchored(ev.ParticipantID, p.SupersededSource.Confidence)
 		if err != nil {
 			return nil, nil, err
 		}

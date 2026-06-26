@@ -391,15 +391,17 @@ func beliefEvent(t enrichment.GraphSyncEventType, a belief.Assertion, old *belie
 		"predicate": a.Predicate,
 		"object":    a.Object,
 		"source": map[string]any{
-			"record_id": a.Source.RecordID.String(),
-			"ts_micros": a.Source.TSMicros,
+			"record_id":  a.Source.RecordID.String(),
+			"ts_micros":  a.Source.TSMicros,
+			"confidence": a.Confidence,
 		},
 	}
 	if old != nil {
 		payload["superseded_claim_id"] = old.ClaimID.String()
 		payload["superseded_source"] = map[string]any{
-			"record_id": old.Source.RecordID.String(),
-			"ts_micros": old.Source.TSMicros,
+			"record_id":  old.Source.RecordID.String(),
+			"ts_micros":  old.Source.TSMicros,
+			"confidence": old.Confidence,
 		}
 	}
 	b, err := json.Marshal(payload)
