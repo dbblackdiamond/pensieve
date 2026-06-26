@@ -67,6 +67,10 @@ reset: ## reset the dev environment
 	make migrate
 	make dev
 
+.PHONY: reembed
+reembed: ## re-embed records whose vector stage failed (e.g. pre-chunking token-limit failures)
+	go run ./cmd/pensieve reembed --config configs/dev.env
+
 .PHONY: migrate
 migrate: ## run database migrations up
 	PENSIEVE_POSTGRES_CONNSTR="$(POSTGRES_URL)" go run ./cmd/pensieve migrate up

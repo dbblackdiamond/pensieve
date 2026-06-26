@@ -9,7 +9,7 @@ import (
 	"os"
 )
 
-const usage = "available commands: local, dev, migrate, backfill"
+const usage = "available commands: local, dev, migrate, backfill, reembed"
 
 // Run parses the subcommand and dispatches to the matching run mode. It is the
 // single entrypoint called by cmd/pensieve.
@@ -24,8 +24,12 @@ func Run() error {
 	// backfill takes additional flags; register them before parsing so they are
 	// recognized (and surfaced in -h) for that subcommand.
 	var bfFlags *backfillFlags
+	var reFlags *reembedFlags
 	if cmd == "backfill" {
 		bfFlags = registerBackfillFlags(fs)
+	}
+	if cmd == "reembed" {
+		reFlags = registerReembedFlags(fs)
 	}
 	if err := fs.Parse(os.Args[2:]); err != nil {
 		return err
@@ -50,6 +54,8 @@ func Run() error {
 		return runMigrate(direction)
 	case "backfill":
 		return runBackfill(bfFlags)
+	case "reembed":
+		return runReembed(reFlags)
 	default:
 		return fmt.Errorf("unknown command %q; %s", cmd, usage)
 	}
