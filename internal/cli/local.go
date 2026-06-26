@@ -1,14 +1,27 @@
 package cli
 
 import (
+	"time"
+
+	"github.com/dbblackdiamond/pensieve/internal/beliefd"
+	"github.com/dbblackdiamond/pensieve/internal/causald"
+	causalrules "github.com/dbblackdiamond/pensieve/internal/causald/detector/rules"
 	"github.com/dbblackdiamond/pensieve/internal/embedd"
 	"github.com/dbblackdiamond/pensieve/internal/embedd/embedder/stub"
+	"github.com/dbblackdiamond/pensieve/internal/enrichd"
+	extractstub "github.com/dbblackdiamond/pensieve/internal/enrichd/extractor/stub"
 	"github.com/dbblackdiamond/pensieve/internal/episoded"
 	"github.com/dbblackdiamond/pensieve/internal/episoded/detector/rules"
+	"github.com/dbblackdiamond/pensieve/internal/graphd"
+	"github.com/dbblackdiamond/pensieve/internal/graphsync"
 	"github.com/dbblackdiamond/pensieve/internal/ingestd"
 	"github.com/dbblackdiamond/pensieve/internal/memoryapi"
 	"github.com/dbblackdiamond/pensieve/internal/queue/memq"
+	beliefmem "github.com/dbblackdiamond/pensieve/internal/repo/belief/mem"
+	causalmem "github.com/dbblackdiamond/pensieve/internal/repo/causal/mem"
+	enmem "github.com/dbblackdiamond/pensieve/internal/repo/enrichment/mem"
 	epmem "github.com/dbblackdiamond/pensieve/internal/repo/episode/mem"
+	graphmem "github.com/dbblackdiamond/pensieve/internal/repo/graph/mem"
 	memmeta "github.com/dbblackdiamond/pensieve/internal/repo/meta/mem"
 	memsem "github.com/dbblackdiamond/pensieve/internal/repo/semantic/mem"
 	memledger "github.com/dbblackdiamond/pensieve/internal/repo/timeline/mem"
@@ -19,6 +32,10 @@ import (
 // MetadataStore, episode + semantic stores, queue, and a stub embedder. It serves
 // the ingest + replay surface over gRPC/REST and runs the episode + embed
 // enrichment daemons in-process against the in-memory consumer-group queue.
+// localTick is the re-drive cadence for the Phase-4 daemons in local mode — short,
+// so manual iteration sees causal/belief/graph projections settle within seconds.
+const localTick = 2 * time.Second
+
 func runLocal() error {
 	cfg := LoadConfig()
 	logging.Configure(logging.ParseLevel(cfg.LogLevel))
@@ -29,6 +46,16 @@ func runLocal() error {
 	procStore := memmeta.New()
 	episodeStore := epmem.New()
 	semanticStore := memsem.New()
+	enrichStore := enmem.New(procStore)
+	// Phase 4 companion stores + the shared graph-sync outbox (the in-memory stand-in
+	// for the single graph_sync_events table the producers write and graphd drains).
+	outbox := graphsync.NewMemOutbox()
+	enrichStore.SetOutbox(outbox)
+	causalStore := causalmem.New(procStore)
+	causalStore.SetOutbox(outbox)
+	beliefStore := beliefmem.New(procStore)
+	beliefStore.SetOutbox(outbox)
+	graphStore := graphmem.New()
 	q := memq.New()
 	embedder := stub.New(cfg.EmbeddingDim)
 
@@ -42,6 +69,22 @@ func runLocal() error {
 	embeds := embedd.New(embedd.Config{
 		Consumer: q, Resolver: ledger, Embedder: embedder, Store: semanticStore, Proc: procStore,
 	})
+	enrichers := enrichd.New(enrichd.Config{
+		Consumer: q, Resolver: ledger, Extractor: extractstub.New(), Store: enrichStore,
+	})
+	// Phase 4 daemons: causal linking, belief promotion/supersession, graph sync.
+	// Local uses short re-drive intervals for fast iteration: beliefd's sweep heals
+	// the enrichd->beliefd ordering quickly, and causald's cold revisit + graphd's
+	// drain keep the in-memory projections current within a couple of seconds.
+	causals := causald.New(causald.Config{
+		Consumer: q, Timeline: ledger, Episodes: episodeStore, Store: causalStore,
+		Proc: procStore, Detector: causalrules.New(), ColdInterval: localTick,
+	})
+	beliefs := beliefd.New(beliefd.Config{
+		Consumer: q, Timeline: ledger, Claims: enrichStore, Store: beliefStore, Proc: procStore,
+		SweepInterval: localTick,
+	})
+	graphs := graphd.New(graphd.Config{Outbox: outbox, Graph: graphStore, Proc: procStore, PollInterval: localTick})
 
-	return serve(cfg, svc, procStore, episodes, embeds)
+	return serve(cfg, svc, procStore, episodes, embeds, enrichers, causals, beliefs, graphs)
 }

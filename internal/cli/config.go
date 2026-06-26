@@ -77,6 +77,40 @@ type Config struct {
 	// episode on a temporal gap and makes an open episode soft-closable
 	// (PENSIEVE_EPISODE_IDLE_TIMEOUT, a Go duration string).
 	EpisodeIdleTimeout time.Duration
+	// ExtractBaseURL is the OpenAI-compatible Chat Completions API root used by the
+	// enrichd extractor (PENSIEVE_EXTRACT_BASE_URL), e.g. http://localhost:11434/v1
+	// for Ollama or a vLLM server's /v1. When set (dev mode), the real LLM extractor
+	// is used; when empty, the deterministic stub extractor is used.
+	ExtractBaseURL string
+	// ExtractModel is the model to request (PENSIEVE_EXTRACT_MODEL), e.g.
+	// "llama3.1" or "qwen2.5:7b". Required when ExtractBaseURL is set.
+	ExtractModel string
+	// ExtractAPIKey is an optional bearer token for the extractor endpoint
+	// (PENSIEVE_EXTRACT_API_KEY). OpenAI needs one; vLLM/Ollama usually do not.
+	ExtractAPIKey string
+	// ExtractTimeout bounds a single extraction request (PENSIEVE_EXTRACT_TIMEOUT,
+	// a Go duration string; default 60s).
+	ExtractTimeout time.Duration
+	// Neo4jURI is the Neo4j bolt endpoint for the graph projection
+	// (PENSIEVE_NEO4J_URI), e.g. bolt://localhost:7687. When empty (dev), graphd
+	// writes to the in-memory graph store (single-hop only) so the path stays runnable
+	// without Neo4j; when set, the Neo4j adapter (multi-hop) is used and bootstrapped.
+	Neo4jURI string
+	// Neo4jUser / Neo4jPassword authenticate to Neo4j (PENSIEVE_NEO4J_USER,
+	// PENSIEVE_NEO4J_PASSWORD).
+	Neo4jUser     string
+	Neo4jPassword string
+	// Neo4jDatabase is the target Neo4j database (PENSIEVE_NEO4J_DATABASE); empty uses
+	// the server default.
+	Neo4jDatabase string
+	// CausalDetector selects causald's detector (PENSIEVE_CAUSAL_DETECTOR): "rules"
+	// (default, lexical, zero-dependency) or "llm" (the OpenAI-compatible model at the
+	// Extract* endpoint — longer-range inference, at a per-record model call).
+	CausalDetector string
+	// SupersessionDecider selects beliefd's supersession decider
+	// (PENSIEVE_SUPERSESSION_DECIDER): "deterministic" (default, lexical) or "llm"
+	// (the Extract* model — distinguishes a real change from a compatible restatement).
+	SupersessionDecider string
 }
 
 // LoadConfig builds a Config from the environment, applying defaults for the
@@ -93,6 +127,17 @@ func LoadConfig() *Config {
 		EmbeddingModel:     os.Getenv("PENSIEVE_EMBEDDING_MODEL"),
 		EmbeddingInsecure:  envBool("PENSIEVE_EMBEDDING_INSECURE", true),
 		EpisodeIdleTimeout: envDuration("PENSIEVE_EPISODE_IDLE_TIMEOUT", 30*time.Minute),
+		ExtractBaseURL:     os.Getenv("PENSIEVE_EXTRACT_BASE_URL"),
+		ExtractModel:       os.Getenv("PENSIEVE_EXTRACT_MODEL"),
+		ExtractAPIKey:      os.Getenv("PENSIEVE_EXTRACT_API_KEY"),
+		ExtractTimeout:     envDuration("PENSIEVE_EXTRACT_TIMEOUT", 60*time.Second),
+
+		Neo4jURI:            os.Getenv("PENSIEVE_NEO4J_URI"),
+		Neo4jUser:           envOr("PENSIEVE_NEO4J_USER", "neo4j"),
+		Neo4jPassword:       os.Getenv("PENSIEVE_NEO4J_PASSWORD"),
+		Neo4jDatabase:       os.Getenv("PENSIEVE_NEO4J_DATABASE"),
+		CausalDetector:      envOr("PENSIEVE_CAUSAL_DETECTOR", "rules"),
+		SupersessionDecider: envOr("PENSIEVE_SUPERSESSION_DECIDER", "deterministic"),
 	}
 }
 

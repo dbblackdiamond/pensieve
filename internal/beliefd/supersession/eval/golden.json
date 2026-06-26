@@ -1,0 +1,14 @@
+[
+  {"name": "move-city",            "subject": "user", "predicate": "lives_in",       "object": "Lyon",            "existing": ["Paris"],        "expect_superseded": 0},
+  {"name": "move-city-2",          "subject": "user", "predicate": "lives_in",       "object": "Berlin",          "existing": ["Munich"],       "expect_superseded": 0},
+  {"name": "change-roast",         "subject": "user", "predicate": "prefers",        "object": "dark roast",      "existing": ["light roast"],  "expect_superseded": 0},
+  {"name": "change-work-mode",     "subject": "user", "predicate": "current_status", "object": "remote",          "existing": ["in office"],    "expect_superseded": 0},
+  {"name": "change-employer",      "subject": "user", "predicate": "works_at",       "object": "Anthropic",       "existing": ["OpenAI"],       "expect_superseded": 0},
+  {"name": "change-diet",          "subject": "user", "predicate": "prefers",        "object": "vegan",           "existing": ["vegetarian"],   "expect_superseded": 0},
+  {"name": "rename",               "subject": "user", "predicate": "named",          "object": "Robert",          "existing": ["Bob"],          "expect_superseded": 0},
+  {"name": "restate-city",         "subject": "user", "predicate": "lives_in",       "object": "Paris",           "existing": ["Paris"],        "expect_superseded": -1},
+  {"name": "restate-roast",        "subject": "user", "predicate": "prefers",        "object": "dark roast",      "existing": ["dark roast"],   "expect_superseded": -1},
+  {"name": "refine-city-specific", "subject": "user", "predicate": "lives_in",       "object": "Paris, France",   "existing": ["Paris"],        "expect_superseded": -1},
+  {"name": "abbreviation",         "subject": "user", "predicate": "lives_in",       "object": "San Francisco",   "existing": ["SF"],           "expect_superseded": -1},
+  {"name": "no-existing",          "subject": "user", "predicate": "lives_in",       "object": "Tokyo",           "existing": [],               "expect_superseded": -1}
+]

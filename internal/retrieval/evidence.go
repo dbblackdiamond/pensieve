@@ -17,11 +17,16 @@ import (
 
 // ProjectionFreshness reports how current each async projection is for a record.
 // Lag is computed from the Anchor's timestamp (contract §5.2), not a second ledger
-// round-trip. Later phases extend this with causal/graph/enrichment stages.
+// round-trip. Phase 4 added the extraction/graph-sync/causal/belief stages so a
+// caller can tell "not in this projection" from "not yet computed" per stage.
 type ProjectionFreshness struct {
-	Vector    meta.StageStatus
-	Episode   meta.StageStatus
-	LagMicros int64 // nowMicros - anchor.TSMicros at the time of the read
+	Vector     meta.StageStatus
+	Episode    meta.StageStatus
+	Extraction meta.StageStatus
+	GraphSync  meta.StageStatus
+	Causal     meta.StageStatus
+	Belief     meta.StageStatus
+	LagMicros  int64 // nowMicros - anchor.TSMicros at the time of the read
 }
 
 // Evidence is one normalized, timeline-anchored retrieval result. Projected fields
@@ -48,12 +53,25 @@ type EpisodeMatch struct {
 }
 
 // freshnessFor builds a ProjectionFreshness from a processing-state lookup. If the
-// record has no processing_state row yet (the very live tail), both stages read as
+// record has no processing_state row yet (the very live tail), every stage reads as
 // pending.
 func freshnessFor(ps meta.ProcessingState, ok bool, anchor memory.Anchor, nowMicros int64) ProjectionFreshness {
-	vec, epi := meta.StatusPending, meta.StatusPending
-	if ok {
-		vec, epi = ps.VectorStatus, ps.EpisodeStatus
+	f := ProjectionFreshness{
+		Vector:     meta.StatusPending,
+		Episode:    meta.StatusPending,
+		Extraction: meta.StatusPending,
+		GraphSync:  meta.StatusPending,
+		Causal:     meta.StatusPending,
+		Belief:     meta.StatusPending,
+		LagMicros:  nowMicros - anchor.TSMicros,
 	}
-	return ProjectionFreshness{Vector: vec, Episode: epi, LagMicros: nowMicros - anchor.TSMicros}
+	if ok {
+		f.Vector = ps.VectorStatus
+		f.Episode = ps.EpisodeStatus
+		f.Extraction = ps.ExtractionStatus
+		f.GraphSync = ps.GraphSyncStatus
+		f.Causal = ps.CausalLinkStatus
+		f.Belief = ps.BeliefStatus
+	}
+	return f
 }

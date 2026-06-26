@@ -22,6 +22,40 @@ func RunSuite(t *testing.T, newStore func(t *testing.T) meta.Store) {
 	t.Run("OldestPending", func(t *testing.T) { testOldestPending(t, newStore(t)) })
 	t.Run("ListPending", func(t *testing.T) { testListPending(t, newStore(t)) })
 	t.Run("EpisodeStageIsIndependent", func(t *testing.T) { testEpisodeStage(t, newStore(t)) })
+	t.Run("EnrichmentStagesDefaultPendingAndIndependent", func(t *testing.T) { testEnrichmentStages(t, newStore(t)) })
+}
+
+// testEnrichmentStages verifies the Phase-3 extraction + graph_sync stages init to
+// pending, are tracked independently, and answer per-stage pending queries.
+func testEnrichmentStages(t *testing.T, s meta.Store) {
+	ctx := context.Background()
+	a := anchorAt(0)
+	mustInit(t, s, a)
+
+	got := mustGet(t, s, []memory.Anchor{a})
+	if got[a].ExtractionStatus != meta.StatusPending || got[a].GraphSyncStatus != meta.StatusPending {
+		t.Fatalf("enrichment stages should init pending: %+v", got[a])
+	}
+
+	// Advance extraction; graph_sync (and vector) stay pending.
+	if err := s.SetStageStatus(ctx, a, meta.StageExtraction, meta.StatusDone, ""); err != nil {
+		t.Fatalf("set extraction done: %v", err)
+	}
+	got = mustGet(t, s, []memory.Anchor{a})
+	if got[a].ExtractionStatus != meta.StatusDone || got[a].GraphSyncStatus != meta.StatusPending ||
+		got[a].VectorStatus != meta.StatusPending {
+		t.Fatalf("stages not independent: %+v", got[a])
+	}
+	if _, any, _ := s.OldestPending(ctx, meta.StageExtraction); any {
+		t.Fatal("extraction reports pending after done")
+	}
+	if _, any, _ := s.OldestPending(ctx, meta.StageGraphSync); !any {
+		t.Fatal("graph_sync should still be pending")
+	}
+	pending, _ := s.ListPending(ctx, meta.StageGraphSync, 10)
+	if len(pending) != 1 || pending[0] != a {
+		t.Fatalf("graph_sync ListPending = %v, want [%v]", pending, a)
+	}
 }
 
 // testEpisodeStage verifies the episode stage is tracked independently of vector:

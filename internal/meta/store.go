@@ -28,6 +28,10 @@ type Stage string
 const (
 	StageVector        Stage = "vector"
 	StageEpisode       Stage = "episode"
+	StageExtraction    Stage = "extraction"  // enrichd: entity/claim/relation extraction (Phase 3)
+	StageGraphSync     Stage = "graph_sync"  // graphd consumes graph_sync_events (Phase 4)
+	StageCausal        Stage = "causal_link" // causald: back-reference/continuation linking (Phase 4)
+	StageBelief        Stage = "belief"      // beliefd: claim promotion + supersession (Phase 4)
 	StageConsolidation Stage = "consolidation"
 )
 
@@ -44,6 +48,10 @@ type ProcessingState struct {
 	Anchor              memory.Anchor
 	VectorStatus        StageStatus
 	EpisodeStatus       StageStatus
+	ExtractionStatus    StageStatus
+	GraphSyncStatus     StageStatus
+	CausalLinkStatus    StageStatus
+	BeliefStatus        StageStatus
 	ConsolidationStatus StageStatus
 	Priority            string
 	ReinforcementCount  int
