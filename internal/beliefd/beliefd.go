@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/dbblackdiamond/pensieve/internal/belief"
+	"github.com/dbblackdiamond/pensieve/internal/beliefd/supersession"
 	"github.com/dbblackdiamond/pensieve/internal/enrichment"
 	"github.com/dbblackdiamond/pensieve/internal/memory"
 	"github.com/dbblackdiamond/pensieve/internal/meta"
@@ -68,6 +69,10 @@ type Config struct {
 	SweepInterval time.Duration
 	BatchSize     int
 	Clock         func() time.Time
+	// Decider decides which existing active belief (if any) a new functional-predicate
+	// claim supersedes. Defaults to the lexical supersession.Deterministic; dev wires
+	// the LLM decider. Only consulted for functional predicates (§7.2).
+	Decider supersession.Decider
 }
 
 // Daemon is the belief daemon.
@@ -81,6 +86,7 @@ type Daemon struct {
 	sweepEach time.Duration
 	batch     int
 	clock     func() time.Time
+	decider   supersession.Decider
 }
 
 // New builds the belief daemon, applying defaults.
@@ -95,6 +101,10 @@ func New(cfg Config) *Daemon {
 		sweepEach: cfg.SweepInterval,
 		batch:     cfg.BatchSize,
 		clock:     cfg.Clock,
+		decider:   cfg.Decider,
+	}
+	if d.decider == nil {
+		d.decider = supersession.Deterministic{}
 	}
 	if d.minConf <= 0 {
 		d.minConf = defaultMinConfidence
@@ -246,7 +256,11 @@ func (d *Daemon) handleClaim(ctx context.Context, rec *memory.TimelineRecord, c 
 		if err != nil {
 			return fmt.Errorf("supersession lookup: %w", err)
 		}
-		if old, ok := supersededBy(existing, c); ok {
+		old, ok, err := d.decider.Superseded(ctx, c, existing)
+		if err != nil {
+			return fmt.Errorf("supersession decision: %w", err)
+		}
+		if ok {
 			return d.supersede(ctx, rec, old, newA)
 		}
 	}
@@ -350,18 +364,6 @@ func (d *Daemon) appendAssertionRecord(ctx context.Context, rec *memory.Timeline
 		return memory.Anchor{}, fmt.Errorf("append %s: %w", rt, err)
 	}
 	return anchor, nil
-}
-
-// supersededBy returns the existing active assertion the new claim replaces: a
-// FUNCTIONAL belief with the same (subject, predicate) but a DIFFERENT object.
-func supersededBy(existing []belief.Assertion, c enrichment.Claim) (belief.Assertion, bool) {
-	objN := belief.NormalizeSubject(c.Object)
-	for _, a := range existing {
-		if belief.NormalizeSubject(a.Object) != objN {
-			return a, true
-		}
-	}
-	return belief.Assertion{}, false
 }
 
 func filterByConfidence(claims []enrichment.Claim, min float64) []enrichment.Claim {

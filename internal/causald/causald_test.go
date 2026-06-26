@@ -256,7 +256,10 @@ func TestConcurrentFastAndColdNoDuplicate(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(2)
-		go func() { defer wg.Done(); _ = f.d.ProcessBatch(context.Background(), []queue.EnrichmentTask{{Anchor: a1}, {Anchor: a2}}) }()
+		go func() {
+			defer wg.Done()
+			_ = f.d.ProcessBatch(context.Background(), []queue.EnrichmentTask{{Anchor: a1}, {Anchor: a2}})
+		}()
 		go func() { defer wg.Done(); _ = f.d.Revisit(context.Background(), f.pid, base, base.Add(time.Hour)) }()
 	}
 	wg.Wait()

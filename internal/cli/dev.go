@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
@@ -12,6 +13,12 @@ import (
 
 	embeddingpb "example.com/embedding/v1alpha1"
 
+	"github.com/dbblackdiamond/pensieve/internal/beliefd"
+	"github.com/dbblackdiamond/pensieve/internal/beliefd/supersession"
+	supersessionllm "github.com/dbblackdiamond/pensieve/internal/beliefd/supersession/llm"
+	"github.com/dbblackdiamond/pensieve/internal/causald"
+	causalllm "github.com/dbblackdiamond/pensieve/internal/causald/detector/llm"
+	causalrules "github.com/dbblackdiamond/pensieve/internal/causald/detector/rules"
 	"github.com/dbblackdiamond/pensieve/internal/embedd"
 	"github.com/dbblackdiamond/pensieve/internal/embedd/embedder/embeddingsvc"
 	"github.com/dbblackdiamond/pensieve/internal/embedd/embedder/stub"
@@ -21,11 +28,18 @@ import (
 	"github.com/dbblackdiamond/pensieve/internal/enrichment"
 	"github.com/dbblackdiamond/pensieve/internal/episoded"
 	"github.com/dbblackdiamond/pensieve/internal/episoded/detector/rules"
+	"github.com/dbblackdiamond/pensieve/internal/graph"
+	"github.com/dbblackdiamond/pensieve/internal/graphd"
 	"github.com/dbblackdiamond/pensieve/internal/ingestd"
 	"github.com/dbblackdiamond/pensieve/internal/memoryapi"
 	"github.com/dbblackdiamond/pensieve/internal/queue/memq"
+	beliefpg "github.com/dbblackdiamond/pensieve/internal/repo/belief/postgres"
+	causalpg "github.com/dbblackdiamond/pensieve/internal/repo/causal/postgres"
 	enpg "github.com/dbblackdiamond/pensieve/internal/repo/enrichment/postgres"
 	episodepg "github.com/dbblackdiamond/pensieve/internal/repo/episode/postgres"
+	graphmem "github.com/dbblackdiamond/pensieve/internal/repo/graph/mem"
+	graphneo4j "github.com/dbblackdiamond/pensieve/internal/repo/graph/neo4j"
+	gspg "github.com/dbblackdiamond/pensieve/internal/repo/graphsync/postgres"
 	metapg "github.com/dbblackdiamond/pensieve/internal/repo/meta/postgres"
 	"github.com/dbblackdiamond/pensieve/internal/repo/semantic/pgvector"
 	"github.com/dbblackdiamond/pensieve/internal/repo/timeline/timescaledb"
@@ -66,6 +80,17 @@ func runDev() error {
 	episodeStore := episodepg.New(pool)
 	semanticStore := pgvector.New(pool)
 	enrichStore := enpg.New(pool)
+	// Phase 4 stores: causal links + bi-temporal belief over the same Postgres
+	// MetadataStore; the graph-sync outbox is the real graph_sync_events table (read by
+	// graphd through the Postgres reader), so producers and consumer share one stream.
+	causalStore := causalpg.New(pool)
+	beliefStore := beliefpg.New(pool)
+	outboxReader := gspg.New(pool)
+	graphStore, graphClose, err := newGraphStore(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer graphClose()
 	q := memq.New()
 
 	embedder, embClose, err := newEmbedder(ctx, cfg)
@@ -93,7 +118,86 @@ func runDev() error {
 		Consumer: q, Resolver: ledger, Extractor: newExtractor(cfg), Store: enrichStore,
 	})
 
-	return serve(cfg, svc, procStore, episodes, embeds, enrichers)
+	// Phase 4 daemons. causald links later→earlier records (rules or LLM detector);
+	// beliefd promotes/supersedes claims into bi-temporal assertions (lexical or LLM
+	// decider); graphd drains the Postgres graph_sync_events outbox into the graph
+	// store, flipping graph_sync_status once a record has no pending event left.
+	causals := causald.New(causald.Config{
+		Consumer: q, Timeline: ledger, Episodes: episodeStore, Store: causalStore,
+		Proc: procStore, Detector: newCausalDetector(cfg),
+	})
+	beliefs := beliefd.New(beliefd.Config{
+		Consumer: q, Timeline: ledger, Claims: enrichStore, Store: beliefStore, Proc: procStore,
+		Decider: newSupersessionDecider(cfg),
+	})
+	graphs := graphd.New(graphd.Config{Outbox: outboxReader, Graph: graphStore, Proc: procStore})
+
+	return serve(cfg, svc, procStore, episodes, embeds, enrichers, causals, beliefs, graphs)
+}
+
+// newGraphStore selects the graph projection backend: the Neo4j adapter (multi-hop,
+// bootstrapped) when PENSIEVE_NEO4J_URI is set, otherwise the in-memory graph store so
+// the dev path stays runnable without Neo4j (single-hop only — multi-hop is a Neo4j
+// capability). The returned close func releases the Neo4j driver.
+func newGraphStore(ctx context.Context, cfg *Config) (graph.Store, func(), error) {
+	log := logging.Logger()
+	if cfg.Neo4jURI == "" {
+		log.Info("graph store: in-memory (PENSIEVE_NEO4J_URI unset; single-hop only)")
+		return graphmem.New(), func() {}, nil
+	}
+	store, err := graphneo4j.New(ctx, graphneo4j.Config{
+		URI: cfg.Neo4jURI, Username: cfg.Neo4jUser, Password: cfg.Neo4jPassword, Database: cfg.Neo4jDatabase,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("dev: connect neo4j %q: %w", cfg.Neo4jURI, err)
+	}
+	if err := store.Bootstrap(ctx); err != nil {
+		_ = store.Close(context.Background())
+		return nil, nil, fmt.Errorf("dev: bootstrap neo4j: %w", err)
+	}
+	log.Info("graph store: neo4j", "uri", cfg.Neo4jURI)
+	return store, func() { _ = store.Close(context.Background()) }, nil
+}
+
+// newCausalDetector selects causald's detector: the OpenAI-compatible LLM at the
+// Extract* endpoint when PENSIEVE_CAUSAL_DETECTOR=llm, otherwise the lexical rules
+// detector. A misconfigured LLM falls back to rules with a warning (detection is
+// best-effort and recoverable on the cold-path revisit).
+func newCausalDetector(cfg *Config) causald.Detector {
+	log := logging.Logger()
+	if !strings.EqualFold(cfg.CausalDetector, "llm") {
+		return causalrules.New()
+	}
+	d, err := causalllm.New(causalllm.Config{
+		BaseURL: cfg.ExtractBaseURL, Model: cfg.ExtractModel, APIKey: cfg.ExtractAPIKey, Timeout: cfg.ExtractTimeout,
+	})
+	if err != nil {
+		log.Warn("causal detector: LLM misconfigured, falling back to rules", "error", err)
+		return causalrules.New()
+	}
+	log.Info("causal detector: OpenAI-compatible LLM", "base_url", cfg.ExtractBaseURL, "model", cfg.ExtractModel)
+	return d
+}
+
+// newSupersessionDecider selects beliefd's supersession decider: the OpenAI-compatible
+// LLM at the Extract* endpoint when PENSIEVE_SUPERSESSION_DECIDER=llm, otherwise an
+// untyped nil so beliefd applies its own default (supersession.Deterministic). The
+// return type is the interface (not *Decider) so a fallback is a TRUE nil, not a
+// typed-nil that would defeat beliefd's `decider == nil` check.
+func newSupersessionDecider(cfg *Config) supersession.Decider {
+	log := logging.Logger()
+	if !strings.EqualFold(cfg.SupersessionDecider, "llm") {
+		return nil // beliefd defaults to supersession.Deterministic
+	}
+	d, err := supersessionllm.New(supersessionllm.Config{
+		BaseURL: cfg.ExtractBaseURL, Model: cfg.ExtractModel, APIKey: cfg.ExtractAPIKey, Timeout: cfg.ExtractTimeout,
+	})
+	if err != nil {
+		log.Warn("supersession decider: LLM misconfigured, falling back to deterministic", "error", err)
+		return nil
+	}
+	log.Info("supersession decider: OpenAI-compatible LLM", "base_url", cfg.ExtractBaseURL, "model", cfg.ExtractModel)
+	return d
 }
 
 // newEmbedder selects the embedding backend: the real embedding service when

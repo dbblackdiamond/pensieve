@@ -198,6 +198,32 @@ func (s *Store) queryJobs(ctx context.Context, q string, args ...any) ([]enrichm
 	return out, rows.Err()
 }
 
+// ClaimsForAnchor implements enrichment.ClaimReader: the extracted_claims persisted
+// for a record, by its Anchor. beliefd reads these to promote claims into assertions.
+// replace-by-job (DELETE-by-source_job_id on re-run) keeps at most one live output set
+// per job, so a record with a single extract job yields its current claims.
+func (s *Store) ClaimsForAnchor(ctx context.Context, anchor memory.Anchor) ([]enrichment.Claim, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT subject, predicate, object, COALESCE(confidence, 0)
+		FROM extracted_claims
+		WHERE timeline_record_id = $1 AND ts_micros = $2
+		ORDER BY claim_id`,
+		anchor.RecordID.String(), anchor.TSMicros)
+	if err != nil {
+		return nil, fmt.Errorf("enrichment postgres claims-for-anchor: %w", err)
+	}
+	defer rows.Close()
+	var out []enrichment.Claim
+	for rows.Next() {
+		var c enrichment.Claim
+		if err := rows.Scan(&c.Subject, &c.Predicate, &c.Object, &c.Confidence); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 // --- inspection (test-only; not part of the enrichment.Store port) ---
 
 // Job returns the job by id (for tests).
