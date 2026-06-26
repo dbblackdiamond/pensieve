@@ -2,6 +2,7 @@ package embeddingsvc_test
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"sync"
 	"testing"
@@ -14,6 +15,40 @@ import (
 
 	"github.com/dbblackdiamond/pensieve/internal/embedd/embedder/embeddingsvc"
 )
+
+// fakeTokenizer implements embeddingsvc.Tokenizer: Tokenize returns a fixed token count
+// and BatchDetokenize returns one placeholder text per window (recording the windows).
+type fakeTokenizer struct {
+	tokenCount int
+
+	mu            sync.Mutex
+	tokenizeCalls int
+	windows       [][]int32
+}
+
+func (f *fakeTokenizer) Tokenize(_ context.Context, _, _ string) ([]int32, error) {
+	f.mu.Lock()
+	f.tokenizeCalls++
+	f.mu.Unlock()
+	return make([]int32, f.tokenCount), nil
+}
+
+func (f *fakeTokenizer) BatchDetokenize(_ context.Context, seqs [][]int32, _ string) ([]string, error) {
+	f.mu.Lock()
+	f.windows = seqs
+	f.mu.Unlock()
+	out := make([]string, len(seqs))
+	for i := range seqs {
+		out[i] = fmt.Sprintf("chunk-%d", i)
+	}
+	return out, nil
+}
+
+func (f *fakeTokenizer) windowsSeen() [][]int32 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.windows
+}
 
 // fakeServer is an in-process embedding service. CreateEmbedding returns a fixed
 // vector and echoes the model it was asked to use; ListModels advertises a default
@@ -165,6 +200,69 @@ func abs(f float32) float32 {
 		return -f
 	}
 	return f
+}
+
+// TestEmbedTokenChunksLongText: with a Tokenizer wired, long text is windowed by ACTUAL
+// tokens (maxTokens - safety buffer), each window detokenized and embedded, and the
+// per-chunk vectors pooled. Here maxTokens=40 (buffer 16 -> budget 24); 60 tokens -> 3
+// windows (24, 24, 12).
+func TestEmbedTokenChunksLongText(t *testing.T) {
+	ctx := context.Background()
+	srv := &fakeServer{respModel: "m", perInput: func(int) []float32 { return []float32{3, 4} }}
+	client := dial(t, srv)
+	tok := &fakeTokenizer{tokenCount: 60}
+
+	e, err := embeddingsvc.New(ctx, client, "m",
+		embeddingsvc.WithMaxTokens(40), embeddingsvc.WithTokenizer(tok))
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	vec, err := e.Embed(ctx, "irrelevant — the fake tokenizer drives the token count")
+	if err != nil {
+		t.Fatalf("embed: %v", err)
+	}
+
+	const budget = 40 - 16
+	windows := tok.windowsSeen()
+	if len(windows) != 3 {
+		t.Fatalf("got %d token windows, want 3 (60 tokens / budget %d)", len(windows), budget)
+	}
+	for i, w := range windows {
+		if len(w) > budget {
+			t.Fatalf("window %d has %d tokens, exceeds budget %d", i, len(w), budget)
+		}
+	}
+	// The detokenized chunks (chunk-0/1/2) are what's embedded.
+	if got := srv.inputsSeen(); len(got) != 3 || got[0] != "chunk-0" {
+		t.Fatalf("embedding inputs = %v, want the 3 detokenized chunks", got)
+	}
+	if len(vec) != 2 || abs(vec[0]-0.6) > 1e-6 || abs(vec[1]-0.8) > 1e-6 {
+		t.Fatalf("pooled vector = %v, want unit-norm [0.6 0.8]", vec)
+	}
+}
+
+// TestEmbedTokenShortTextSingleInput: text within budget is embedded unchanged — no
+// detokenize round-trip, original text sent as the single input.
+func TestEmbedTokenShortTextSingleInput(t *testing.T) {
+	ctx := context.Background()
+	srv := &fakeServer{respModel: "m", vector: []float32{0.1, 0.2}}
+	client := dial(t, srv)
+	tok := &fakeTokenizer{tokenCount: 5} // well under budget
+
+	e, err := embeddingsvc.New(ctx, client, "m",
+		embeddingsvc.WithMaxTokens(40), embeddingsvc.WithTokenizer(tok))
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	if _, err := e.Embed(ctx, "short text"); err != nil {
+		t.Fatalf("embed: %v", err)
+	}
+	if got := srv.inputsSeen(); len(got) != 1 || got[0] != "short text" {
+		t.Fatalf("inputs = %v, want the original text as one input", got)
+	}
+	if tok.windowsSeen() != nil {
+		t.Fatal("short text must not trigger detokenization")
+	}
 }
 
 func TestNewResolvesDefaultModel(t *testing.T) {

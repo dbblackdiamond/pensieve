@@ -223,8 +223,12 @@ func newEmbedder(ctx context.Context, cfg *Config) (embedd.Embedder, func(), err
 	if err != nil {
 		return nil, nil, fmt.Errorf("dev: configure embedding client %q: %w", cfg.EmbeddingAddr, err)
 	}
+	// The same gRPC connection serves the Tokenizer service, so Embed splits long text
+	// by ACTUAL model tokens (exact) instead of a character estimate.
+	tokenizer := embeddingsvc.NewGRPCTokenizer(embeddingpb.NewTokenizerClient(conn))
 	e, err := embeddingsvc.New(ctx, embeddingpb.NewEmbeddingClient(conn), cfg.EmbeddingModel,
-		embeddingsvc.WithMaxTokens(cfg.EmbeddingMaxTokens))
+		embeddingsvc.WithMaxTokens(cfg.EmbeddingMaxTokens),
+		embeddingsvc.WithTokenizer(tokenizer))
 	if err != nil {
 		_ = conn.Close()
 		return nil, nil, fmt.Errorf("dev: embedding service: %w", err)

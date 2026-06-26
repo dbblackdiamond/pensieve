@@ -15,16 +15,65 @@ import (
 	embeddingpb "example.com/embedding/v1alpha1"
 )
 
-// Chunking defaults. The embedding model has a hard token-context limit; text longer
-// than it is split into chunks that each fit. We have no tokenizer here, so chunk by a
-// CONSERVATIVE character budget: approxCharsPerToken is a lower bound (English averages
-// ~4 chars/token, token-dense text ~3), and tokenSafetyMargin keeps chunks comfortably
-// under the limit — both biased so an estimated-fitting chunk really does fit.
+// Chunking. The embedding model has a hard token-context limit; text longer than it is
+// split into chunks that each fit, embedded, and mean-pooled into one record vector.
+//
+// With a Tokenizer wired (the embedding service's own tokenizer — the same model, so
+// counts are EXACT) the split is by real tokens: window the token stream by
+// maxTokens - tokenSafetyBuffer (the buffer covers the special tokens — CLS/SEP — the
+// embedding endpoint adds), then detokenize each window. Without a tokenizer it falls
+// back to a CONSERVATIVE character estimate (approxCharsPerToken is a lower bound:
+// English averages ~4 chars/token, token-dense text ~3; tokenSafetyMargin adds slack).
 const (
 	defaultMaxTokens    = 512
+	tokenSafetyBuffer   = 16 // headroom for special tokens added by the embedding endpoint
 	approxCharsPerToken = 3
 	tokenSafetyMargin   = 0.9
 )
+
+// Tokenizer is the optional exact chunker: the embedding service's Tokenizer service
+// (embedding.v1alpha1.Tokenizer). It is a port so make local / unit tests need no
+// real service. model is passed through so it always matches the embedder's resolved
+// model (a default-model embedder resolves it at New).
+type Tokenizer interface {
+	// Tokenize returns the model's token ids for text.
+	Tokenize(ctx context.Context, text, model string) ([]int32, error)
+	// BatchDetokenize turns each token sequence back into text, in order.
+	BatchDetokenize(ctx context.Context, sequences [][]int32, model string) ([]string, error)
+}
+
+// GRPCTokenizer adapts the generated TokenizerClient to the Tokenizer port.
+type GRPCTokenizer struct {
+	client embeddingpb.TokenizerClient
+}
+
+// NewGRPCTokenizer wraps a TokenizerClient (typically built from the same gRPC conn as
+// the embedding client).
+func NewGRPCTokenizer(client embeddingpb.TokenizerClient) *GRPCTokenizer {
+	return &GRPCTokenizer{client: client}
+}
+
+// Tokenize implements Tokenizer.
+func (g *GRPCTokenizer) Tokenize(ctx context.Context, text, model string) ([]int32, error) {
+	resp, err := g.client.Tokenize(ctx, &embeddingpb.TokenizeRequest{Text: text, Model: model})
+	if err != nil {
+		return nil, fmt.Errorf("embeddingsvc: tokenize: %w", err)
+	}
+	return resp.GetTokens(), nil
+}
+
+// BatchDetokenize implements Tokenizer.
+func (g *GRPCTokenizer) BatchDetokenize(ctx context.Context, sequences [][]int32, model string) ([]string, error) {
+	reqs := make([]*embeddingpb.DetokenizeRequest, len(sequences))
+	for i, s := range sequences {
+		reqs[i] = &embeddingpb.DetokenizeRequest{Tokens: s, Model: model}
+	}
+	resp, err := g.client.BatchDetokenize(ctx, &embeddingpb.BatchDetokenizeRequest{Requests: reqs})
+	if err != nil {
+		return nil, fmt.Errorf("embeddingsvc: detokenize: %w", err)
+	}
+	return resp.GetTexts(), nil
+}
 
 // Embedder calls the embedding service to turn text into a vector.
 //
@@ -34,9 +83,10 @@ const (
 // the first response.
 type Embedder struct {
 	client       embeddingpb.EmbeddingClient
-	model        string // the model requested on every call (immutable after New)
-	modelVersion string // stamped on stored vectors (immutable after New; == model)
-	maxTokens    int    // model context limit; text longer than this is chunked
+	model        string    // the model requested on every call (immutable after New)
+	modelVersion string    // stamped on stored vectors (immutable after New; == model)
+	maxTokens    int       // model context limit; text longer than this is chunked
+	tokenizer    Tokenizer // optional exact chunker; nil falls back to the char estimate
 
 	mu  sync.Mutex
 	dim int // resolved at New (default-model path) or lazily from the first response
@@ -53,6 +103,13 @@ func WithMaxTokens(n int) Option {
 			e.maxTokens = n
 		}
 	}
+}
+
+// WithTokenizer wires the embedding service's tokenizer so long text is split by ACTUAL
+// tokens (exact) rather than the character estimate. Recommended whenever the service
+// exposes it.
+func WithTokenizer(tk Tokenizer) Option {
+	return func(e *Embedder) { e.tokenizer = tk }
 }
 
 // New builds an Embedder over an embedding-service client. If model is empty it
@@ -93,7 +150,10 @@ func New(ctx context.Context, client embeddingpb.EmbeddingClient, model string, 
 // model's context limit. Short text takes the single-input path unchanged. It records
 // the vector dimension on first success; the model identifier is fixed at New.
 func (e *Embedder) Embed(ctx context.Context, text string) ([]float32, error) {
-	chunks := chunkByTokens(text, e.maxTokens)
+	chunks, err := e.chunk(ctx, text)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := e.client.CreateEmbedding(ctx, &embeddingpb.CreateEmbeddingRequest{
 		Input: chunks,
 		Model: e.model,
@@ -126,10 +186,47 @@ func (e *Embedder) Embed(ctx context.Context, text string) ([]float32, error) {
 	return vec, nil
 }
 
+// chunk splits text into model-fitting pieces. With a Tokenizer it is EXACT: tokenize
+// the text, and if it already fits within maxTokens-buffer send it unchanged; otherwise
+// window the token stream by that budget and detokenize each window. Without a tokenizer
+// it falls back to the conservative character estimate (chunkByTokens).
+func (e *Embedder) chunk(ctx context.Context, text string) ([]string, error) {
+	if e.tokenizer == nil {
+		return chunkByTokens(text, e.maxTokens), nil
+	}
+	tokens, err := e.tokenizer.Tokenize(ctx, text, e.model)
+	if err != nil {
+		return nil, err
+	}
+	budget := e.maxTokens - tokenSafetyBuffer
+	if budget < 1 {
+		budget = e.maxTokens
+	}
+	if len(tokens) <= budget {
+		return []string{text}, nil // fits — embed the original text unchanged
+	}
+	var windows [][]int32
+	for i := 0; i < len(tokens); i += budget {
+		end := i + budget
+		if end > len(tokens) {
+			end = len(tokens)
+		}
+		windows = append(windows, tokens[i:end])
+	}
+	chunks, err := e.tokenizer.BatchDetokenize(ctx, windows, e.model)
+	if err != nil {
+		return nil, err
+	}
+	if len(chunks) != len(windows) {
+		return nil, fmt.Errorf("embeddingsvc: detokenize returned %d texts for %d windows", len(chunks), len(windows))
+	}
+	return chunks, nil
+}
+
 // chunkByTokens splits text into chunks that each fit under maxTokens, estimated by a
-// conservative character budget (no tokenizer is available here). It packs on
-// whitespace boundaries and hard-splits any single over-long run of non-space runes.
-// Text that already fits is returned as a single chunk (the common case), unchanged.
+// conservative character budget (the no-tokenizer fallback). It packs on whitespace
+// boundaries and hard-splits any single over-long run of non-space runes. Text that
+// already fits is returned as a single chunk (the common case), unchanged.
 func chunkByTokens(text string, maxTokens int) []string {
 	if maxTokens <= 0 {
 		maxTokens = defaultMaxTokens
