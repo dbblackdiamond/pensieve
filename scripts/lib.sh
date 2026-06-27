@@ -27,6 +27,17 @@ ingest() {
 # run SQL against the dev Postgres (works with no local psql installed)
 pg() { docker exec -i "$PG_CONTAINER" psql -U postgres -d pensieve -At -c "$1"; }
 
+# POST a Phase-5 retrieval primitive; echoes the EvidencePage JSON.
+# usage: retrieve <strategy> <json-body>   e.g. retrieve timeline_window '{"participant_id":"...","limit":10}'
+retrieve() { curl -s -X POST "$BASE/v1/retrieve/$1" -H 'Content-Type: application/json' -d "$2"; }
+
+# same, but echoes only the HTTP status code (for the bounds/validation checks).
+retrieve_code() { curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/v1/retrieve/$1" -H 'Content-Type: application/json' -d "$2"; }
+
+# POST a reinforcement signal; echoes the HTTP status code.
+# usage: reinforce_code <json-body>
+reinforce_code() { curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/v1/reinforcement" -H 'Content-Type: application/json' -d "$1"; }
+
 # assert equality; prints PASS / FAIL
 expect_eq() {
   if [ "$1" = "$2" ]; then echo "PASS: $3"; else echo "FAIL: $3 (got '$1', want '$2')"; fi

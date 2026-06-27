@@ -42,7 +42,8 @@ type retrieveBody struct {
 	ParticipantID  string      `json:"participant_id"`
 	ConversationID string      `json:"conversation_id"`
 	EpisodeID      string      `json:"episode_id"`
-	Anchor         *anchorJSON `json:"anchor"`
+	Anchor         *anchorJSON `json:"anchor"` // range_around pivot (proto: RangeAroundRequest.anchor)
+	Seed           *anchorJSON `json:"seed"`   // causal_chain_replay seed (proto: CausalChainRequest.seed)
 	Query          string      `json:"query"`
 	Subject        string      `json:"subject"`
 	Mode           string      `json:"mode"`
@@ -149,14 +150,14 @@ func (s *Server) doSemanticEpisode(r *http.Request, b retrieveBody) (retrieval.P
 }
 
 func (s *Server) doCausalChain(r *http.Request, b retrieveBody) (retrieval.Page, error) {
-	anchor, err := reqAnchor(b.Anchor)
+	seed, err := reqAnchor(b.Seed)
 	if err != nil {
 		return retrieval.Page{}, err
 	}
 	if b.MaxDepth <= 0 {
 		return retrieval.Page{}, fieldErr("max_depth is mandatory and must be > 0")
 	}
-	return s.retriever.CausalChainReplay(r.Context(), anchor, causal.ChainOptions{
+	return s.retriever.CausalChainReplay(r.Context(), seed, causal.ChainOptions{
 		MaxDepth: b.MaxDepth, MinConfidence: b.MinConfidence, Limit: b.Limit,
 	}, b.Cursor)
 }

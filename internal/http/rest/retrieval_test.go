@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/dbblackdiamond/pensieve/internal/causal"
 	"github.com/dbblackdiamond/pensieve/internal/memory"
 	"github.com/dbblackdiamond/pensieve/internal/meta"
 	metamem "github.com/dbblackdiamond/pensieve/internal/repo/meta/mem"
@@ -75,6 +76,63 @@ func TestRetrievalRESTSurface(t *testing.T) {
 	resp := postRaw(t, ts.URL+"/v1/retrieve/timeline_window", map[string]any{"participant_id": pid.String(), "cursor": "!!!"})
 	if resp != http.StatusBadRequest {
 		t.Fatalf("bad cursor status = %d, want 400", resp)
+	}
+}
+
+// fakeCausal returns one link (seed -> target) for any seed, so the REST handler's seed
+// plumbing is exercised end-to-end.
+type fakeCausal struct{ target memory.Anchor }
+
+func (f fakeCausal) Chain(_ context.Context, seed memory.Anchor, _ causal.ChainOptions) ([]causal.Link, error) {
+	return []causal.Link{{Source: seed, Target: f.target, LinkType: causal.LinkBackReference}}, nil
+}
+
+// TestRetrievalRESTCausalSeed is the regression for the REST/proto field-name mismatch: the
+// causal_chain_replay body field is "seed" (matching the proto), not "anchor". A request with
+// "seed" + max_depth must reach the chain; missing max_depth or missing seed is a 400.
+func TestRetrievalRESTCausalSeed(t *testing.T) {
+	ctx := context.Background()
+	ledger := tlmem.New()
+	procs := metamem.New()
+	pid := uuid.New()
+	conv := uuid.New()
+
+	mk := func(min int, content string) memory.Anchor {
+		a, err := ledger.Append(ctx, &memory.TimelineRecord{
+			RecordID: uuid.New(), TimestampStart: time.Date(2026, 6, 27, 9, min, 0, 0, time.UTC),
+			ParticipantID: pid, ConversationID: conv, RecordType: memory.RecordTypeRawTurn, Content: content,
+		})
+		if err != nil {
+			t.Fatalf("append: %v", err)
+		}
+		_ = procs.InitProcessing(ctx, a, meta.PriorityNormal)
+		return a
+	}
+	earlier := mk(0, "earlier")
+	seed := mk(1, "later refers back")
+
+	ret := retrieval.New(retrieval.Config{Timeline: ledger, Proc: procs, Causal: fakeCausal{target: earlier}})
+	srv := New(":0", WithRetrieval(ret))
+	ts := httptest.NewServer(srv.srv.Handler)
+	defer ts.Close()
+
+	// "seed" + max_depth → reaches the chain, returns both endpoints.
+	var page pageJSON
+	postJSON(t, ts.URL+"/v1/retrieve/causal_chain_replay",
+		map[string]any{"seed": map[string]any{"record_id": seed.RecordID.String(), "ts_micros": seed.TSMicros}, "max_depth": 5, "limit": 50},
+		&page)
+	if len(page.Evidence) != 2 {
+		t.Fatalf("causal_chain_replay via 'seed' returned %d evidence, want 2 (seed + target)", len(page.Evidence))
+	}
+
+	// Missing max_depth → 400 (bounded contract), NOT a 200-empty.
+	if code := postRaw(t, ts.URL+"/v1/retrieve/causal_chain_replay",
+		map[string]any{"seed": map[string]any{"record_id": seed.RecordID.String(), "ts_micros": seed.TSMicros}}); code != http.StatusBadRequest {
+		t.Fatalf("missing max_depth status = %d, want 400", code)
+	}
+	// Missing seed → 400.
+	if code := postRaw(t, ts.URL+"/v1/retrieve/causal_chain_replay", map[string]any{"max_depth": 5}); code != http.StatusBadRequest {
+		t.Fatalf("missing seed status = %d, want 400", code)
 	}
 }
 
