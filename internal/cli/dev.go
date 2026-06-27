@@ -20,6 +20,7 @@ import (
 	causalllm "github.com/dbblackdiamond/pensieve/internal/causald/detector/llm"
 	causalrules "github.com/dbblackdiamond/pensieve/internal/causald/detector/rules"
 	"github.com/dbblackdiamond/pensieve/internal/consolidated"
+	consolidatellm "github.com/dbblackdiamond/pensieve/internal/consolidated/summarizer/llm"
 	consolidatestub "github.com/dbblackdiamond/pensieve/internal/consolidated/summarizer/stub"
 	"github.com/dbblackdiamond/pensieve/internal/embedd"
 	"github.com/dbblackdiamond/pensieve/internal/embedd/embedder/embeddingsvc"
@@ -142,7 +143,7 @@ func runDev() error {
 	// same port (carried forward alongside the other LLM backends).
 	consolidator := consolidated.New(consolidated.Config{
 		Episodes: episodeStore, Timeline: ledger, Store: consStore,
-		Summarizer: consolidatestub.New(),
+		Summarizer: newSummarizer(cfg),
 		// Cross-process per-episode lease (multi-replica dev): Postgres pg_try_advisory_lock.
 		Lease:     conpg.NewAdvisoryLease(pool),
 		Watermark: cfg.EpisodeIdleTimeout,
@@ -220,6 +221,27 @@ func newSupersessionDecider(cfg *Config) supersession.Decider {
 	}
 	log.Info("supersession decider: OpenAI-compatible LLM", "base_url", cfg.ExtractBaseURL, "model", cfg.ExtractModel)
 	return d
+}
+
+// newSummarizer selects the consolidation summarizer: the OpenAI-compatible LLM at the
+// Extract* endpoint when PENSIEVE_SUMMARIZER=llm, otherwise the deterministic extractive stub
+// (which keeps the dev path runnable without a model). A misconfigured LLM (e.g. the base URL
+// unset, or a bad URL) falls back to the stub with a warning rather than failing startup —
+// consolidation is best-effort and retried on the next poll.
+func newSummarizer(cfg *Config) consolidated.Summarizer {
+	log := logging.Logger()
+	if !strings.EqualFold(cfg.Summarizer, "llm") {
+		return consolidatestub.New()
+	}
+	s, err := consolidatellm.New(consolidatellm.Config{
+		BaseURL: cfg.ExtractBaseURL, Model: cfg.ExtractModel, APIKey: cfg.ExtractAPIKey, Timeout: cfg.ExtractTimeout,
+	})
+	if err != nil {
+		log.Warn("summarizer: LLM misconfigured, falling back to stub", "error", err)
+		return consolidatestub.New()
+	}
+	log.Info("summarizer: OpenAI-compatible LLM", "base_url", cfg.ExtractBaseURL, "model", cfg.ExtractModel)
+	return s
 }
 
 // newEmbedder selects the embedding backend: the real embedding service when

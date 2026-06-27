@@ -116,6 +116,11 @@ type Config struct {
 	// (PENSIEVE_SUPERSESSION_DECIDER): "deterministic" (default, lexical) or "llm"
 	// (the Extract* model — distinguishes a real change from a compatible restatement).
 	SupersessionDecider string
+	// Summarizer selects the consolidation summarizer (PENSIEVE_SUMMARIZER): "stub"
+	// (default, deterministic extractive, zero-dependency) or "llm" (the OpenAI-compatible
+	// model at the Extract* endpoint — a real narrative + pivotal-turn identification, at one
+	// model call per consolidation generation).
+	Summarizer string
 }
 
 // LoadConfig builds a Config from the environment, applying defaults for the
@@ -144,6 +149,7 @@ func LoadConfig() *Config {
 		Neo4jDatabase:       os.Getenv("PENSIEVE_NEO4J_DATABASE"),
 		CausalDetector:      envOr("PENSIEVE_CAUSAL_DETECTOR", "rules"),
 		SupersessionDecider: envOr("PENSIEVE_SUPERSESSION_DECIDER", "deterministic"),
+		Summarizer:          envOr("PENSIEVE_SUMMARIZER", "stub"),
 	}
 }
 
