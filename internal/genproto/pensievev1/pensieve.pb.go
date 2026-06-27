@@ -22,6 +22,60 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// FieldAbsence types WHY a projected field has no value (contract §5.2 + §13/M4): a
+// reader never guesses. FIELD_PRESENT means the value field is meaningful.
+type FieldAbsence int32
+
+const (
+	FieldAbsence_FIELD_PRESENT               FieldAbsence = 0
+	FieldAbsence_FIELD_ABSENT_NOT_APPLICABLE FieldAbsence = 1 // not part of this strategy
+	FieldAbsence_FIELD_ABSENT_PENDING        FieldAbsence = 2 // projection not yet computed (async tail)
+	FieldAbsence_FIELD_ABSENT_TOMBSTONED     FieldAbsence = 3 // backing record retention-tiered out
+)
+
+// Enum value maps for FieldAbsence.
+var (
+	FieldAbsence_name = map[int32]string{
+		0: "FIELD_PRESENT",
+		1: "FIELD_ABSENT_NOT_APPLICABLE",
+		2: "FIELD_ABSENT_PENDING",
+		3: "FIELD_ABSENT_TOMBSTONED",
+	}
+	FieldAbsence_value = map[string]int32{
+		"FIELD_PRESENT":               0,
+		"FIELD_ABSENT_NOT_APPLICABLE": 1,
+		"FIELD_ABSENT_PENDING":        2,
+		"FIELD_ABSENT_TOMBSTONED":     3,
+	}
+)
+
+func (x FieldAbsence) Enum() *FieldAbsence {
+	p := new(FieldAbsence)
+	*p = x
+	return p
+}
+
+func (x FieldAbsence) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FieldAbsence) Descriptor() protoreflect.EnumDescriptor {
+	return file_pensieve_v1_pensieve_proto_enumTypes[0].Descriptor()
+}
+
+func (FieldAbsence) Type() protoreflect.EnumType {
+	return &file_pensieve_v1_pensieve_proto_enumTypes[0]
+}
+
+func (x FieldAbsence) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FieldAbsence.Descriptor instead.
+func (FieldAbsence) EnumDescriptor() ([]byte, []int) {
+	return file_pensieve_v1_pensieve_proto_rawDescGZIP(), []int{0}
+}
+
 // Anchor is the universal pointer into the timeline (record id + microsecond
 // timestamp). Mirrors internal/memory.Anchor on the wire.
 type Anchor struct {
@@ -537,6 +591,1151 @@ func (x *RecordsResponse) GetRecords() []*Record {
 	return nil
 }
 
+// ProjectionFreshness reports how current each async projection is (§6.1).
+type ProjectionFreshness struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Vector        string                 `protobuf:"bytes,1,opt,name=vector,proto3" json:"vector,omitempty"`
+	Episode       string                 `protobuf:"bytes,2,opt,name=episode,proto3" json:"episode,omitempty"`
+	Extraction    string                 `protobuf:"bytes,3,opt,name=extraction,proto3" json:"extraction,omitempty"`
+	GraphSync     string                 `protobuf:"bytes,4,opt,name=graph_sync,json=graphSync,proto3" json:"graph_sync,omitempty"`
+	Causal        string                 `protobuf:"bytes,5,opt,name=causal,proto3" json:"causal,omitempty"`
+	Belief        string                 `protobuf:"bytes,6,opt,name=belief,proto3" json:"belief,omitempty"`
+	Consolidation string                 `protobuf:"bytes,7,opt,name=consolidation,proto3" json:"consolidation,omitempty"` // episode-level
+	LagMicros     int64                  `protobuf:"varint,8,opt,name=lag_micros,json=lagMicros,proto3" json:"lag_micros,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectionFreshness) Reset() {
+	*x = ProjectionFreshness{}
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectionFreshness) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectionFreshness) ProtoMessage() {}
+
+func (x *ProjectionFreshness) ProtoReflect() protoreflect.Message {
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectionFreshness.ProtoReflect.Descriptor instead.
+func (*ProjectionFreshness) Descriptor() ([]byte, []int) {
+	return file_pensieve_v1_pensieve_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *ProjectionFreshness) GetVector() string {
+	if x != nil {
+		return x.Vector
+	}
+	return ""
+}
+
+func (x *ProjectionFreshness) GetEpisode() string {
+	if x != nil {
+		return x.Episode
+	}
+	return ""
+}
+
+func (x *ProjectionFreshness) GetExtraction() string {
+	if x != nil {
+		return x.Extraction
+	}
+	return ""
+}
+
+func (x *ProjectionFreshness) GetGraphSync() string {
+	if x != nil {
+		return x.GraphSync
+	}
+	return ""
+}
+
+func (x *ProjectionFreshness) GetCausal() string {
+	if x != nil {
+		return x.Causal
+	}
+	return ""
+}
+
+func (x *ProjectionFreshness) GetBelief() string {
+	if x != nil {
+		return x.Belief
+	}
+	return ""
+}
+
+func (x *ProjectionFreshness) GetConsolidation() string {
+	if x != nil {
+		return x.Consolidation
+	}
+	return ""
+}
+
+func (x *ProjectionFreshness) GetLagMicros() int64 {
+	if x != nil {
+		return x.LagMicros
+	}
+	return 0
+}
+
+// Evidence is one normalized, timeline-anchored retrieval result (§17.8). Each
+// projected field carries a value AND an absence enum so the four-state distinction
+// the Go FieldState carries survives on the wire.
+type Evidence struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	Anchor                *Anchor                `protobuf:"bytes,1,opt,name=anchor,proto3" json:"anchor,omitempty"`
+	Source                string                 `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
+	RecordType            string                 `protobuf:"bytes,3,opt,name=record_type,json=recordType,proto3" json:"record_type,omitempty"`
+	Snippet               string                 `protobuf:"bytes,4,opt,name=snippet,proto3" json:"snippet,omitempty"`
+	SemanticScore         float32                `protobuf:"fixed32,5,opt,name=semantic_score,json=semanticScore,proto3" json:"semantic_score,omitempty"`
+	SemanticScoreAbsence  FieldAbsence           `protobuf:"varint,6,opt,name=semantic_score_absence,json=semanticScoreAbsence,proto3,enum=pensieve.v1.FieldAbsence" json:"semantic_score_absence,omitempty"`
+	EpisodeId             string                 `protobuf:"bytes,7,opt,name=episode_id,json=episodeId,proto3" json:"episode_id,omitempty"`
+	EpisodeIdAbsence      FieldAbsence           `protobuf:"varint,8,opt,name=episode_id_absence,json=episodeIdAbsence,proto3,enum=pensieve.v1.FieldAbsence" json:"episode_id_absence,omitempty"`
+	CausalRole            string                 `protobuf:"bytes,9,opt,name=causal_role,json=causalRole,proto3" json:"causal_role,omitempty"`
+	CausalRoleAbsence     FieldAbsence           `protobuf:"varint,10,opt,name=causal_role_absence,json=causalRoleAbsence,proto3,enum=pensieve.v1.FieldAbsence" json:"causal_role_absence,omitempty"`
+	BeliefStatus          string                 `protobuf:"bytes,11,opt,name=belief_status,json=beliefStatus,proto3" json:"belief_status,omitempty"`
+	BeliefStatusAbsence   FieldAbsence           `protobuf:"varint,12,opt,name=belief_status_absence,json=beliefStatusAbsence,proto3,enum=pensieve.v1.FieldAbsence" json:"belief_status_absence,omitempty"`
+	GraphRelations        []string               `protobuf:"bytes,13,rep,name=graph_relations,json=graphRelations,proto3" json:"graph_relations,omitempty"`
+	GraphRelationsAbsence FieldAbsence           `protobuf:"varint,14,opt,name=graph_relations_absence,json=graphRelationsAbsence,proto3,enum=pensieve.v1.FieldAbsence" json:"graph_relations_absence,omitempty"`
+	ResolveKind           string                 `protobuf:"bytes,15,opt,name=resolve_kind,json=resolveKind,proto3" json:"resolve_kind,omitempty"` // found | tombstoned
+	Freshness             *ProjectionFreshness   `protobuf:"bytes,16,opt,name=freshness,proto3" json:"freshness,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *Evidence) Reset() {
+	*x = Evidence{}
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Evidence) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Evidence) ProtoMessage() {}
+
+func (x *Evidence) ProtoReflect() protoreflect.Message {
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Evidence.ProtoReflect.Descriptor instead.
+func (*Evidence) Descriptor() ([]byte, []int) {
+	return file_pensieve_v1_pensieve_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *Evidence) GetAnchor() *Anchor {
+	if x != nil {
+		return x.Anchor
+	}
+	return nil
+}
+
+func (x *Evidence) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *Evidence) GetRecordType() string {
+	if x != nil {
+		return x.RecordType
+	}
+	return ""
+}
+
+func (x *Evidence) GetSnippet() string {
+	if x != nil {
+		return x.Snippet
+	}
+	return ""
+}
+
+func (x *Evidence) GetSemanticScore() float32 {
+	if x != nil {
+		return x.SemanticScore
+	}
+	return 0
+}
+
+func (x *Evidence) GetSemanticScoreAbsence() FieldAbsence {
+	if x != nil {
+		return x.SemanticScoreAbsence
+	}
+	return FieldAbsence_FIELD_PRESENT
+}
+
+func (x *Evidence) GetEpisodeId() string {
+	if x != nil {
+		return x.EpisodeId
+	}
+	return ""
+}
+
+func (x *Evidence) GetEpisodeIdAbsence() FieldAbsence {
+	if x != nil {
+		return x.EpisodeIdAbsence
+	}
+	return FieldAbsence_FIELD_PRESENT
+}
+
+func (x *Evidence) GetCausalRole() string {
+	if x != nil {
+		return x.CausalRole
+	}
+	return ""
+}
+
+func (x *Evidence) GetCausalRoleAbsence() FieldAbsence {
+	if x != nil {
+		return x.CausalRoleAbsence
+	}
+	return FieldAbsence_FIELD_PRESENT
+}
+
+func (x *Evidence) GetBeliefStatus() string {
+	if x != nil {
+		return x.BeliefStatus
+	}
+	return ""
+}
+
+func (x *Evidence) GetBeliefStatusAbsence() FieldAbsence {
+	if x != nil {
+		return x.BeliefStatusAbsence
+	}
+	return FieldAbsence_FIELD_PRESENT
+}
+
+func (x *Evidence) GetGraphRelations() []string {
+	if x != nil {
+		return x.GraphRelations
+	}
+	return nil
+}
+
+func (x *Evidence) GetGraphRelationsAbsence() FieldAbsence {
+	if x != nil {
+		return x.GraphRelationsAbsence
+	}
+	return FieldAbsence_FIELD_PRESENT
+}
+
+func (x *Evidence) GetResolveKind() string {
+	if x != nil {
+		return x.ResolveKind
+	}
+	return ""
+}
+
+func (x *Evidence) GetFreshness() *ProjectionFreshness {
+	if x != nil {
+		return x.Freshness
+	}
+	return nil
+}
+
+// EvidencePage is a bounded page; next_cursor is empty when the set is exhausted.
+type EvidencePage struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Evidence      []*Evidence            `protobuf:"bytes,1,rep,name=evidence,proto3" json:"evidence,omitempty"`
+	NextCursor    string                 `protobuf:"bytes,2,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EvidencePage) Reset() {
+	*x = EvidencePage{}
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EvidencePage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EvidencePage) ProtoMessage() {}
+
+func (x *EvidencePage) ProtoReflect() protoreflect.Message {
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EvidencePage.ProtoReflect.Descriptor instead.
+func (*EvidencePage) Descriptor() ([]byte, []int) {
+	return file_pensieve_v1_pensieve_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *EvidencePage) GetEvidence() []*Evidence {
+	if x != nil {
+		return x.Evidence
+	}
+	return nil
+}
+
+func (x *EvidencePage) GetNextCursor() string {
+	if x != nil {
+		return x.NextCursor
+	}
+	return ""
+}
+
+type TimelineWindowRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ParticipantId string                 `protobuf:"bytes,1,opt,name=participant_id,json=participantId,proto3" json:"participant_id,omitempty"`
+	From          *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
+	To            *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=to,proto3" json:"to,omitempty"`
+	Limit         int32                  `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
+	Cursor        string                 `protobuf:"bytes,5,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TimelineWindowRequest) Reset() {
+	*x = TimelineWindowRequest{}
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TimelineWindowRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TimelineWindowRequest) ProtoMessage() {}
+
+func (x *TimelineWindowRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TimelineWindowRequest.ProtoReflect.Descriptor instead.
+func (*TimelineWindowRequest) Descriptor() ([]byte, []int) {
+	return file_pensieve_v1_pensieve_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *TimelineWindowRequest) GetParticipantId() string {
+	if x != nil {
+		return x.ParticipantId
+	}
+	return ""
+}
+
+func (x *TimelineWindowRequest) GetFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.From
+	}
+	return nil
+}
+
+func (x *TimelineWindowRequest) GetTo() *timestamppb.Timestamp {
+	if x != nil {
+		return x.To
+	}
+	return nil
+}
+
+func (x *TimelineWindowRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *TimelineWindowRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+type ConversationReplayRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ParticipantId  string                 `protobuf:"bytes,1,opt,name=participant_id,json=participantId,proto3" json:"participant_id,omitempty"`
+	ConversationId string                 `protobuf:"bytes,2,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
+	From           *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=from,proto3" json:"from,omitempty"`
+	To             *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=to,proto3" json:"to,omitempty"`
+	Limit          int32                  `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
+	Cursor         string                 `protobuf:"bytes,6,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ConversationReplayRequest) Reset() {
+	*x = ConversationReplayRequest{}
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConversationReplayRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConversationReplayRequest) ProtoMessage() {}
+
+func (x *ConversationReplayRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConversationReplayRequest.ProtoReflect.Descriptor instead.
+func (*ConversationReplayRequest) Descriptor() ([]byte, []int) {
+	return file_pensieve_v1_pensieve_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ConversationReplayRequest) GetParticipantId() string {
+	if x != nil {
+		return x.ParticipantId
+	}
+	return ""
+}
+
+func (x *ConversationReplayRequest) GetConversationId() string {
+	if x != nil {
+		return x.ConversationId
+	}
+	return ""
+}
+
+func (x *ConversationReplayRequest) GetFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.From
+	}
+	return nil
+}
+
+func (x *ConversationReplayRequest) GetTo() *timestamppb.Timestamp {
+	if x != nil {
+		return x.To
+	}
+	return nil
+}
+
+func (x *ConversationReplayRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *ConversationReplayRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+type EpisodeReplayRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EpisodeId     string                 `protobuf:"bytes,1,opt,name=episode_id,json=episodeId,proto3" json:"episode_id,omitempty"`
+	Limit         int32                  `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
+	Cursor        string                 `protobuf:"bytes,3,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EpisodeReplayRequest) Reset() {
+	*x = EpisodeReplayRequest{}
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EpisodeReplayRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EpisodeReplayRequest) ProtoMessage() {}
+
+func (x *EpisodeReplayRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EpisodeReplayRequest.ProtoReflect.Descriptor instead.
+func (*EpisodeReplayRequest) Descriptor() ([]byte, []int) {
+	return file_pensieve_v1_pensieve_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *EpisodeReplayRequest) GetEpisodeId() string {
+	if x != nil {
+		return x.EpisodeId
+	}
+	return ""
+}
+
+func (x *EpisodeReplayRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *EpisodeReplayRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+type RangeAroundRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Anchor        *Anchor                `protobuf:"bytes,1,opt,name=anchor,proto3" json:"anchor,omitempty"`
+	Before        int32                  `protobuf:"varint,2,opt,name=before,proto3" json:"before,omitempty"`
+	After         int32                  `protobuf:"varint,3,opt,name=after,proto3" json:"after,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RangeAroundRequest) Reset() {
+	*x = RangeAroundRequest{}
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RangeAroundRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RangeAroundRequest) ProtoMessage() {}
+
+func (x *RangeAroundRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RangeAroundRequest.ProtoReflect.Descriptor instead.
+func (*RangeAroundRequest) Descriptor() ([]byte, []int) {
+	return file_pensieve_v1_pensieve_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *RangeAroundRequest) GetAnchor() *Anchor {
+	if x != nil {
+		return x.Anchor
+	}
+	return nil
+}
+
+func (x *RangeAroundRequest) GetBefore() int32 {
+	if x != nil {
+		return x.Before
+	}
+	return 0
+}
+
+func (x *RangeAroundRequest) GetAfter() int32 {
+	if x != nil {
+		return x.After
+	}
+	return 0
+}
+
+type SemanticRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ParticipantId string                 `protobuf:"bytes,1,opt,name=participant_id,json=participantId,proto3" json:"participant_id,omitempty"`
+	Query         string                 `protobuf:"bytes,2,opt,name=query,proto3" json:"query,omitempty"`
+	K             int32                  `protobuf:"varint,3,opt,name=k,proto3" json:"k,omitempty"`
+	Limit         int32                  `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`  // used by semantic_to_episode_replay's bounded output
+	Cursor        string                 `protobuf:"bytes,5,opt,name=cursor,proto3" json:"cursor,omitempty"` // used by semantic_to_episode_replay
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SemanticRequest) Reset() {
+	*x = SemanticRequest{}
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SemanticRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SemanticRequest) ProtoMessage() {}
+
+func (x *SemanticRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SemanticRequest.ProtoReflect.Descriptor instead.
+func (*SemanticRequest) Descriptor() ([]byte, []int) {
+	return file_pensieve_v1_pensieve_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *SemanticRequest) GetParticipantId() string {
+	if x != nil {
+		return x.ParticipantId
+	}
+	return ""
+}
+
+func (x *SemanticRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *SemanticRequest) GetK() int32 {
+	if x != nil {
+		return x.K
+	}
+	return 0
+}
+
+func (x *SemanticRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *SemanticRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+type CausalChainRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Seed          *Anchor                `protobuf:"bytes,1,opt,name=seed,proto3" json:"seed,omitempty"`
+	MaxDepth      int32                  `protobuf:"varint,2,opt,name=max_depth,json=maxDepth,proto3" json:"max_depth,omitempty"` // MANDATORY: the unbounded call is not expressible
+	MinConfidence float64                `protobuf:"fixed64,3,opt,name=min_confidence,json=minConfidence,proto3" json:"min_confidence,omitempty"`
+	Limit         int32                  `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
+	Cursor        string                 `protobuf:"bytes,5,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CausalChainRequest) Reset() {
+	*x = CausalChainRequest{}
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CausalChainRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CausalChainRequest) ProtoMessage() {}
+
+func (x *CausalChainRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CausalChainRequest.ProtoReflect.Descriptor instead.
+func (*CausalChainRequest) Descriptor() ([]byte, []int) {
+	return file_pensieve_v1_pensieve_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *CausalChainRequest) GetSeed() *Anchor {
+	if x != nil {
+		return x.Seed
+	}
+	return nil
+}
+
+func (x *CausalChainRequest) GetMaxDepth() int32 {
+	if x != nil {
+		return x.MaxDepth
+	}
+	return 0
+}
+
+func (x *CausalChainRequest) GetMinConfidence() float64 {
+	if x != nil {
+		return x.MinConfidence
+	}
+	return 0
+}
+
+func (x *CausalChainRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *CausalChainRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+type GraphToTimelineRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SeedKey       string                 `protobuf:"bytes,1,opt,name=seed_key,json=seedKey,proto3" json:"seed_key,omitempty"`
+	EdgeType      string                 `protobuf:"bytes,2,opt,name=edge_type,json=edgeType,proto3" json:"edge_type,omitempty"`
+	Limit         int32                  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	Cursor        string                 `protobuf:"bytes,4,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GraphToTimelineRequest) Reset() {
+	*x = GraphToTimelineRequest{}
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GraphToTimelineRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GraphToTimelineRequest) ProtoMessage() {}
+
+func (x *GraphToTimelineRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GraphToTimelineRequest.ProtoReflect.Descriptor instead.
+func (*GraphToTimelineRequest) Descriptor() ([]byte, []int) {
+	return file_pensieve_v1_pensieve_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *GraphToTimelineRequest) GetSeedKey() string {
+	if x != nil {
+		return x.SeedKey
+	}
+	return ""
+}
+
+func (x *GraphToTimelineRequest) GetEdgeType() string {
+	if x != nil {
+		return x.EdgeType
+	}
+	return ""
+}
+
+func (x *GraphToTimelineRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *GraphToTimelineRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+type BeliefStateRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ParticipantId string                 `protobuf:"bytes,1,opt,name=participant_id,json=participantId,proto3" json:"participant_id,omitempty"`
+	Subject       string                 `protobuf:"bytes,2,opt,name=subject,proto3" json:"subject,omitempty"`
+	Mode          string                 `protobuf:"bytes,3,opt,name=mode,proto3" json:"mode,omitempty"` // current | as_of_valid | as_known_at
+	At            *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=at,proto3" json:"at,omitempty"`
+	Limit         int32                  `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeliefStateRequest) Reset() {
+	*x = BeliefStateRequest{}
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeliefStateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeliefStateRequest) ProtoMessage() {}
+
+func (x *BeliefStateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeliefStateRequest.ProtoReflect.Descriptor instead.
+func (*BeliefStateRequest) Descriptor() ([]byte, []int) {
+	return file_pensieve_v1_pensieve_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *BeliefStateRequest) GetParticipantId() string {
+	if x != nil {
+		return x.ParticipantId
+	}
+	return ""
+}
+
+func (x *BeliefStateRequest) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *BeliefStateRequest) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
+func (x *BeliefStateRequest) GetAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.At
+	}
+	return nil
+}
+
+func (x *BeliefStateRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type TimelineDiffRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ParticipantId string                 `protobuf:"bytes,1,opt,name=participant_id,json=participantId,proto3" json:"participant_id,omitempty"`
+	Subject       string                 `protobuf:"bytes,2,opt,name=subject,proto3" json:"subject,omitempty"` // optional
+	From          *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=from,proto3" json:"from,omitempty"`
+	To            *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=to,proto3" json:"to,omitempty"`
+	Limit         int32                  `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
+	Cursor        string                 `protobuf:"bytes,6,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TimelineDiffRequest) Reset() {
+	*x = TimelineDiffRequest{}
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TimelineDiffRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TimelineDiffRequest) ProtoMessage() {}
+
+func (x *TimelineDiffRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TimelineDiffRequest.ProtoReflect.Descriptor instead.
+func (*TimelineDiffRequest) Descriptor() ([]byte, []int) {
+	return file_pensieve_v1_pensieve_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *TimelineDiffRequest) GetParticipantId() string {
+	if x != nil {
+		return x.ParticipantId
+	}
+	return ""
+}
+
+func (x *TimelineDiffRequest) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *TimelineDiffRequest) GetFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.From
+	}
+	return nil
+}
+
+func (x *TimelineDiffRequest) GetTo() *timestamppb.Timestamp {
+	if x != nil {
+		return x.To
+	}
+	return nil
+}
+
+func (x *TimelineDiffRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *TimelineDiffRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+type EvolutionRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ParticipantId string                 `protobuf:"bytes,1,opt,name=participant_id,json=participantId,proto3" json:"participant_id,omitempty"`
+	Query         string                 `protobuf:"bytes,2,opt,name=query,proto3" json:"query,omitempty"`
+	Subject       string                 `protobuf:"bytes,3,opt,name=subject,proto3" json:"subject,omitempty"` // optional
+	K             int32                  `protobuf:"varint,4,opt,name=k,proto3" json:"k,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EvolutionRequest) Reset() {
+	*x = EvolutionRequest{}
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EvolutionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EvolutionRequest) ProtoMessage() {}
+
+func (x *EvolutionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EvolutionRequest.ProtoReflect.Descriptor instead.
+func (*EvolutionRequest) Descriptor() ([]byte, []int) {
+	return file_pensieve_v1_pensieve_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *EvolutionRequest) GetParticipantId() string {
+	if x != nil {
+		return x.ParticipantId
+	}
+	return ""
+}
+
+func (x *EvolutionRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *EvolutionRequest) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *EvolutionRequest) GetK() int32 {
+	if x != nil {
+		return x.K
+	}
+	return 0
+}
+
+type ReinforceRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Anchors       []*Anchor              `protobuf:"bytes,1,rep,name=anchors,proto3" json:"anchors,omitempty"`
+	Signal        string                 `protobuf:"bytes,2,opt,name=signal,proto3" json:"signal,omitempty"`                      // retrieved | included_in_context | cited_in_answer | ...
+	AtMicros      int64                  `protobuf:"varint,3,opt,name=at_micros,json=atMicros,proto3" json:"at_micros,omitempty"` // 0 = server now
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReinforceRequest) Reset() {
+	*x = ReinforceRequest{}
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReinforceRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReinforceRequest) ProtoMessage() {}
+
+func (x *ReinforceRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReinforceRequest.ProtoReflect.Descriptor instead.
+func (*ReinforceRequest) Descriptor() ([]byte, []int) {
+	return file_pensieve_v1_pensieve_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *ReinforceRequest) GetAnchors() []*Anchor {
+	if x != nil {
+		return x.Anchors
+	}
+	return nil
+}
+
+func (x *ReinforceRequest) GetSignal() string {
+	if x != nil {
+		return x.Signal
+	}
+	return ""
+}
+
+func (x *ReinforceRequest) GetAtMicros() int64 {
+	if x != nil {
+		return x.AtMicros
+	}
+	return 0
+}
+
+type ReinforceResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReinforceResponse) Reset() {
+	*x = ReinforceResponse{}
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReinforceResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReinforceResponse) ProtoMessage() {}
+
+func (x *ReinforceResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_pensieve_v1_pensieve_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReinforceResponse.ProtoReflect.Descriptor instead.
+func (*ReinforceResponse) Descriptor() ([]byte, []int) {
+	return file_pensieve_v1_pensieve_proto_rawDescGZIP(), []int{22}
+}
+
 var File_pensieve_v1_pensieve_proto protoreflect.FileDescriptor
 
 const file_pensieve_v1_pensieve_proto_rawDesc = "" +
@@ -578,12 +1777,131 @@ const file_pensieve_v1_pensieve_proto_rawDesc = "" +
 	"\x0eparticipant_id\x18\x01 \x01(\tR\rparticipantId\x12\f\n" +
 	"\x01n\x18\x02 \x01(\x05R\x01n\"@\n" +
 	"\x0fRecordsResponse\x12-\n" +
-	"\arecords\x18\x01 \x03(\v2\x13.pensieve.v1.RecordR\arecords2\x97\x02\n" +
+	"\arecords\x18\x01 \x03(\v2\x13.pensieve.v1.RecordR\arecords\"\xfb\x01\n" +
+	"\x13ProjectionFreshness\x12\x16\n" +
+	"\x06vector\x18\x01 \x01(\tR\x06vector\x12\x18\n" +
+	"\aepisode\x18\x02 \x01(\tR\aepisode\x12\x1e\n" +
+	"\n" +
+	"extraction\x18\x03 \x01(\tR\n" +
+	"extraction\x12\x1d\n" +
+	"\n" +
+	"graph_sync\x18\x04 \x01(\tR\tgraphSync\x12\x16\n" +
+	"\x06causal\x18\x05 \x01(\tR\x06causal\x12\x16\n" +
+	"\x06belief\x18\x06 \x01(\tR\x06belief\x12$\n" +
+	"\rconsolidation\x18\a \x01(\tR\rconsolidation\x12\x1d\n" +
+	"\n" +
+	"lag_micros\x18\b \x01(\x03R\tlagMicros\"\xa9\x06\n" +
+	"\bEvidence\x12+\n" +
+	"\x06anchor\x18\x01 \x01(\v2\x13.pensieve.v1.AnchorR\x06anchor\x12\x16\n" +
+	"\x06source\x18\x02 \x01(\tR\x06source\x12\x1f\n" +
+	"\vrecord_type\x18\x03 \x01(\tR\n" +
+	"recordType\x12\x18\n" +
+	"\asnippet\x18\x04 \x01(\tR\asnippet\x12%\n" +
+	"\x0esemantic_score\x18\x05 \x01(\x02R\rsemanticScore\x12O\n" +
+	"\x16semantic_score_absence\x18\x06 \x01(\x0e2\x19.pensieve.v1.FieldAbsenceR\x14semanticScoreAbsence\x12\x1d\n" +
+	"\n" +
+	"episode_id\x18\a \x01(\tR\tepisodeId\x12G\n" +
+	"\x12episode_id_absence\x18\b \x01(\x0e2\x19.pensieve.v1.FieldAbsenceR\x10episodeIdAbsence\x12\x1f\n" +
+	"\vcausal_role\x18\t \x01(\tR\n" +
+	"causalRole\x12I\n" +
+	"\x13causal_role_absence\x18\n" +
+	" \x01(\x0e2\x19.pensieve.v1.FieldAbsenceR\x11causalRoleAbsence\x12#\n" +
+	"\rbelief_status\x18\v \x01(\tR\fbeliefStatus\x12M\n" +
+	"\x15belief_status_absence\x18\f \x01(\x0e2\x19.pensieve.v1.FieldAbsenceR\x13beliefStatusAbsence\x12'\n" +
+	"\x0fgraph_relations\x18\r \x03(\tR\x0egraphRelations\x12Q\n" +
+	"\x17graph_relations_absence\x18\x0e \x01(\x0e2\x19.pensieve.v1.FieldAbsenceR\x15graphRelationsAbsence\x12!\n" +
+	"\fresolve_kind\x18\x0f \x01(\tR\vresolveKind\x12>\n" +
+	"\tfreshness\x18\x10 \x01(\v2 .pensieve.v1.ProjectionFreshnessR\tfreshness\"b\n" +
+	"\fEvidencePage\x121\n" +
+	"\bevidence\x18\x01 \x03(\v2\x15.pensieve.v1.EvidenceR\bevidence\x12\x1f\n" +
+	"\vnext_cursor\x18\x02 \x01(\tR\n" +
+	"nextCursor\"\xc8\x01\n" +
+	"\x15TimelineWindowRequest\x12%\n" +
+	"\x0eparticipant_id\x18\x01 \x01(\tR\rparticipantId\x12.\n" +
+	"\x04from\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x04from\x12*\n" +
+	"\x02to\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x02to\x12\x14\n" +
+	"\x05limit\x18\x04 \x01(\x05R\x05limit\x12\x16\n" +
+	"\x06cursor\x18\x05 \x01(\tR\x06cursor\"\xf5\x01\n" +
+	"\x19ConversationReplayRequest\x12%\n" +
+	"\x0eparticipant_id\x18\x01 \x01(\tR\rparticipantId\x12'\n" +
+	"\x0fconversation_id\x18\x02 \x01(\tR\x0econversationId\x12.\n" +
+	"\x04from\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x04from\x12*\n" +
+	"\x02to\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x02to\x12\x14\n" +
+	"\x05limit\x18\x05 \x01(\x05R\x05limit\x12\x16\n" +
+	"\x06cursor\x18\x06 \x01(\tR\x06cursor\"c\n" +
+	"\x14EpisodeReplayRequest\x12\x1d\n" +
+	"\n" +
+	"episode_id\x18\x01 \x01(\tR\tepisodeId\x12\x14\n" +
+	"\x05limit\x18\x02 \x01(\x05R\x05limit\x12\x16\n" +
+	"\x06cursor\x18\x03 \x01(\tR\x06cursor\"o\n" +
+	"\x12RangeAroundRequest\x12+\n" +
+	"\x06anchor\x18\x01 \x01(\v2\x13.pensieve.v1.AnchorR\x06anchor\x12\x16\n" +
+	"\x06before\x18\x02 \x01(\x05R\x06before\x12\x14\n" +
+	"\x05after\x18\x03 \x01(\x05R\x05after\"\x8a\x01\n" +
+	"\x0fSemanticRequest\x12%\n" +
+	"\x0eparticipant_id\x18\x01 \x01(\tR\rparticipantId\x12\x14\n" +
+	"\x05query\x18\x02 \x01(\tR\x05query\x12\f\n" +
+	"\x01k\x18\x03 \x01(\x05R\x01k\x12\x14\n" +
+	"\x05limit\x18\x04 \x01(\x05R\x05limit\x12\x16\n" +
+	"\x06cursor\x18\x05 \x01(\tR\x06cursor\"\xaf\x01\n" +
+	"\x12CausalChainRequest\x12'\n" +
+	"\x04seed\x18\x01 \x01(\v2\x13.pensieve.v1.AnchorR\x04seed\x12\x1b\n" +
+	"\tmax_depth\x18\x02 \x01(\x05R\bmaxDepth\x12%\n" +
+	"\x0emin_confidence\x18\x03 \x01(\x01R\rminConfidence\x12\x14\n" +
+	"\x05limit\x18\x04 \x01(\x05R\x05limit\x12\x16\n" +
+	"\x06cursor\x18\x05 \x01(\tR\x06cursor\"~\n" +
+	"\x16GraphToTimelineRequest\x12\x19\n" +
+	"\bseed_key\x18\x01 \x01(\tR\aseedKey\x12\x1b\n" +
+	"\tedge_type\x18\x02 \x01(\tR\bedgeType\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\x05R\x05limit\x12\x16\n" +
+	"\x06cursor\x18\x04 \x01(\tR\x06cursor\"\xab\x01\n" +
+	"\x12BeliefStateRequest\x12%\n" +
+	"\x0eparticipant_id\x18\x01 \x01(\tR\rparticipantId\x12\x18\n" +
+	"\asubject\x18\x02 \x01(\tR\asubject\x12\x12\n" +
+	"\x04mode\x18\x03 \x01(\tR\x04mode\x12*\n" +
+	"\x02at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x14\n" +
+	"\x05limit\x18\x05 \x01(\x05R\x05limit\"\xe0\x01\n" +
+	"\x13TimelineDiffRequest\x12%\n" +
+	"\x0eparticipant_id\x18\x01 \x01(\tR\rparticipantId\x12\x18\n" +
+	"\asubject\x18\x02 \x01(\tR\asubject\x12.\n" +
+	"\x04from\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x04from\x12*\n" +
+	"\x02to\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x02to\x12\x14\n" +
+	"\x05limit\x18\x05 \x01(\x05R\x05limit\x12\x16\n" +
+	"\x06cursor\x18\x06 \x01(\tR\x06cursor\"w\n" +
+	"\x10EvolutionRequest\x12%\n" +
+	"\x0eparticipant_id\x18\x01 \x01(\tR\rparticipantId\x12\x14\n" +
+	"\x05query\x18\x02 \x01(\tR\x05query\x12\x18\n" +
+	"\asubject\x18\x03 \x01(\tR\asubject\x12\f\n" +
+	"\x01k\x18\x04 \x01(\x05R\x01k\"v\n" +
+	"\x10ReinforceRequest\x12-\n" +
+	"\aanchors\x18\x01 \x03(\v2\x13.pensieve.v1.AnchorR\aanchors\x12\x16\n" +
+	"\x06signal\x18\x02 \x01(\tR\x06signal\x12\x1b\n" +
+	"\tat_micros\x18\x03 \x01(\x03R\batMicros\"\x13\n" +
+	"\x11ReinforceResponse*y\n" +
+	"\fFieldAbsence\x12\x11\n" +
+	"\rFIELD_PRESENT\x10\x00\x12\x1f\n" +
+	"\x1bFIELD_ABSENT_NOT_APPLICABLE\x10\x01\x12\x18\n" +
+	"\x14FIELD_ABSENT_PENDING\x10\x02\x12\x1b\n" +
+	"\x17FIELD_ABSENT_TOMBSTONED\x10\x032\x97\x02\n" +
 	"\x06Memory\x12A\n" +
 	"\x06Ingest\x12\x1a.pensieve.v1.IngestRequest\x1a\x1b.pensieve.v1.IngestResponse\x12B\n" +
 	"\x06Replay\x12\x1a.pensieve.v1.ReplayRequest\x1a\x1c.pensieve.v1.RecordsResponse\x12B\n" +
 	"\x06Window\x12\x1a.pensieve.v1.WindowRequest\x1a\x1c.pensieve.v1.RecordsResponse\x12B\n" +
-	"\x06Latest\x12\x1a.pensieve.v1.LatestRequest\x1a\x1c.pensieve.v1.RecordsResponseBLZJgithub.com/dbblackdiamond/pensieve/internal/genproto/pensievev1;pensievev1b\x06proto3"
+	"\x06Latest\x12\x1a.pensieve.v1.LatestRequest\x1a\x1c.pensieve.v1.RecordsResponse2\xc1\a\n" +
+	"\tRetrieval\x12W\n" +
+	"\x16RetrieveTimelineWindow\x12\".pensieve.v1.TimelineWindowRequest\x1a\x19.pensieve.v1.EvidencePage\x12_\n" +
+	"\x1aRetrieveConversationReplay\x12&.pensieve.v1.ConversationReplayRequest\x1a\x19.pensieve.v1.EvidencePage\x12U\n" +
+	"\x15RetrieveEpisodeReplay\x12!.pensieve.v1.EpisodeReplayRequest\x1a\x19.pensieve.v1.EvidencePage\x12Q\n" +
+	"\x13RetrieveRangeAround\x12\x1f.pensieve.v1.RangeAroundRequest\x1a\x19.pensieve.v1.EvidencePage\x12U\n" +
+	"\x1aRetrieveSemanticToTimeline\x12\x1c.pensieve.v1.SemanticRequest\x1a\x19.pensieve.v1.EvidencePage\x12T\n" +
+	"\x19RetrieveSemanticToEpisode\x12\x1c.pensieve.v1.SemanticRequest\x1a\x19.pensieve.v1.EvidencePage\x12Q\n" +
+	"\x13RetrieveCausalChain\x12\x1f.pensieve.v1.CausalChainRequest\x1a\x19.pensieve.v1.EvidencePage\x12Y\n" +
+	"\x17RetrieveGraphToTimeline\x12#.pensieve.v1.GraphToTimelineRequest\x1a\x19.pensieve.v1.EvidencePage\x12Q\n" +
+	"\x13RetrieveBeliefState\x12\x1f.pensieve.v1.BeliefStateRequest\x1a\x19.pensieve.v1.EvidencePage\x12S\n" +
+	"\x14RetrieveTimelineDiff\x12 .pensieve.v1.TimelineDiffRequest\x1a\x19.pensieve.v1.EvidencePage\x12M\n" +
+	"\x11RetrieveEvolution\x12\x1d.pensieve.v1.EvolutionRequest\x1a\x19.pensieve.v1.EvidencePage2[\n" +
+	"\rReinforcement\x12J\n" +
+	"\tReinforce\x12\x1d.pensieve.v1.ReinforceRequest\x1a\x1e.pensieve.v1.ReinforceResponseBLZJgithub.com/dbblackdiamond/pensieve/internal/genproto/pensievev1;pensievev1b\x06proto3"
 
 var (
 	file_pensieve_v1_pensieve_proto_rawDescOnce sync.Once
@@ -597,40 +1915,99 @@ func file_pensieve_v1_pensieve_proto_rawDescGZIP() []byte {
 	return file_pensieve_v1_pensieve_proto_rawDescData
 }
 
-var file_pensieve_v1_pensieve_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_pensieve_v1_pensieve_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_pensieve_v1_pensieve_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_pensieve_v1_pensieve_proto_goTypes = []any{
-	(*Anchor)(nil),                // 0: pensieve.v1.Anchor
-	(*Record)(nil),                // 1: pensieve.v1.Record
-	(*IngestRequest)(nil),         // 2: pensieve.v1.IngestRequest
-	(*IngestResponse)(nil),        // 3: pensieve.v1.IngestResponse
-	(*ReplayRequest)(nil),         // 4: pensieve.v1.ReplayRequest
-	(*WindowRequest)(nil),         // 5: pensieve.v1.WindowRequest
-	(*LatestRequest)(nil),         // 6: pensieve.v1.LatestRequest
-	(*RecordsResponse)(nil),       // 7: pensieve.v1.RecordsResponse
-	(*timestamppb.Timestamp)(nil), // 8: google.protobuf.Timestamp
+	(FieldAbsence)(0),                 // 0: pensieve.v1.FieldAbsence
+	(*Anchor)(nil),                    // 1: pensieve.v1.Anchor
+	(*Record)(nil),                    // 2: pensieve.v1.Record
+	(*IngestRequest)(nil),             // 3: pensieve.v1.IngestRequest
+	(*IngestResponse)(nil),            // 4: pensieve.v1.IngestResponse
+	(*ReplayRequest)(nil),             // 5: pensieve.v1.ReplayRequest
+	(*WindowRequest)(nil),             // 6: pensieve.v1.WindowRequest
+	(*LatestRequest)(nil),             // 7: pensieve.v1.LatestRequest
+	(*RecordsResponse)(nil),           // 8: pensieve.v1.RecordsResponse
+	(*ProjectionFreshness)(nil),       // 9: pensieve.v1.ProjectionFreshness
+	(*Evidence)(nil),                  // 10: pensieve.v1.Evidence
+	(*EvidencePage)(nil),              // 11: pensieve.v1.EvidencePage
+	(*TimelineWindowRequest)(nil),     // 12: pensieve.v1.TimelineWindowRequest
+	(*ConversationReplayRequest)(nil), // 13: pensieve.v1.ConversationReplayRequest
+	(*EpisodeReplayRequest)(nil),      // 14: pensieve.v1.EpisodeReplayRequest
+	(*RangeAroundRequest)(nil),        // 15: pensieve.v1.RangeAroundRequest
+	(*SemanticRequest)(nil),           // 16: pensieve.v1.SemanticRequest
+	(*CausalChainRequest)(nil),        // 17: pensieve.v1.CausalChainRequest
+	(*GraphToTimelineRequest)(nil),    // 18: pensieve.v1.GraphToTimelineRequest
+	(*BeliefStateRequest)(nil),        // 19: pensieve.v1.BeliefStateRequest
+	(*TimelineDiffRequest)(nil),       // 20: pensieve.v1.TimelineDiffRequest
+	(*EvolutionRequest)(nil),          // 21: pensieve.v1.EvolutionRequest
+	(*ReinforceRequest)(nil),          // 22: pensieve.v1.ReinforceRequest
+	(*ReinforceResponse)(nil),         // 23: pensieve.v1.ReinforceResponse
+	(*timestamppb.Timestamp)(nil),     // 24: google.protobuf.Timestamp
 }
 var file_pensieve_v1_pensieve_proto_depIdxs = []int32{
-	0,  // 0: pensieve.v1.Record.anchor:type_name -> pensieve.v1.Anchor
-	8,  // 1: pensieve.v1.Record.timestamp_start:type_name -> google.protobuf.Timestamp
-	0,  // 2: pensieve.v1.IngestResponse.anchor:type_name -> pensieve.v1.Anchor
-	8,  // 3: pensieve.v1.ReplayRequest.from:type_name -> google.protobuf.Timestamp
-	8,  // 4: pensieve.v1.ReplayRequest.to:type_name -> google.protobuf.Timestamp
-	8,  // 5: pensieve.v1.WindowRequest.from:type_name -> google.protobuf.Timestamp
-	8,  // 6: pensieve.v1.WindowRequest.to:type_name -> google.protobuf.Timestamp
-	1,  // 7: pensieve.v1.RecordsResponse.records:type_name -> pensieve.v1.Record
-	2,  // 8: pensieve.v1.Memory.Ingest:input_type -> pensieve.v1.IngestRequest
-	4,  // 9: pensieve.v1.Memory.Replay:input_type -> pensieve.v1.ReplayRequest
-	5,  // 10: pensieve.v1.Memory.Window:input_type -> pensieve.v1.WindowRequest
-	6,  // 11: pensieve.v1.Memory.Latest:input_type -> pensieve.v1.LatestRequest
-	3,  // 12: pensieve.v1.Memory.Ingest:output_type -> pensieve.v1.IngestResponse
-	7,  // 13: pensieve.v1.Memory.Replay:output_type -> pensieve.v1.RecordsResponse
-	7,  // 14: pensieve.v1.Memory.Window:output_type -> pensieve.v1.RecordsResponse
-	7,  // 15: pensieve.v1.Memory.Latest:output_type -> pensieve.v1.RecordsResponse
-	12, // [12:16] is the sub-list for method output_type
-	8,  // [8:12] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	1,  // 0: pensieve.v1.Record.anchor:type_name -> pensieve.v1.Anchor
+	24, // 1: pensieve.v1.Record.timestamp_start:type_name -> google.protobuf.Timestamp
+	1,  // 2: pensieve.v1.IngestResponse.anchor:type_name -> pensieve.v1.Anchor
+	24, // 3: pensieve.v1.ReplayRequest.from:type_name -> google.protobuf.Timestamp
+	24, // 4: pensieve.v1.ReplayRequest.to:type_name -> google.protobuf.Timestamp
+	24, // 5: pensieve.v1.WindowRequest.from:type_name -> google.protobuf.Timestamp
+	24, // 6: pensieve.v1.WindowRequest.to:type_name -> google.protobuf.Timestamp
+	2,  // 7: pensieve.v1.RecordsResponse.records:type_name -> pensieve.v1.Record
+	1,  // 8: pensieve.v1.Evidence.anchor:type_name -> pensieve.v1.Anchor
+	0,  // 9: pensieve.v1.Evidence.semantic_score_absence:type_name -> pensieve.v1.FieldAbsence
+	0,  // 10: pensieve.v1.Evidence.episode_id_absence:type_name -> pensieve.v1.FieldAbsence
+	0,  // 11: pensieve.v1.Evidence.causal_role_absence:type_name -> pensieve.v1.FieldAbsence
+	0,  // 12: pensieve.v1.Evidence.belief_status_absence:type_name -> pensieve.v1.FieldAbsence
+	0,  // 13: pensieve.v1.Evidence.graph_relations_absence:type_name -> pensieve.v1.FieldAbsence
+	9,  // 14: pensieve.v1.Evidence.freshness:type_name -> pensieve.v1.ProjectionFreshness
+	10, // 15: pensieve.v1.EvidencePage.evidence:type_name -> pensieve.v1.Evidence
+	24, // 16: pensieve.v1.TimelineWindowRequest.from:type_name -> google.protobuf.Timestamp
+	24, // 17: pensieve.v1.TimelineWindowRequest.to:type_name -> google.protobuf.Timestamp
+	24, // 18: pensieve.v1.ConversationReplayRequest.from:type_name -> google.protobuf.Timestamp
+	24, // 19: pensieve.v1.ConversationReplayRequest.to:type_name -> google.protobuf.Timestamp
+	1,  // 20: pensieve.v1.RangeAroundRequest.anchor:type_name -> pensieve.v1.Anchor
+	1,  // 21: pensieve.v1.CausalChainRequest.seed:type_name -> pensieve.v1.Anchor
+	24, // 22: pensieve.v1.BeliefStateRequest.at:type_name -> google.protobuf.Timestamp
+	24, // 23: pensieve.v1.TimelineDiffRequest.from:type_name -> google.protobuf.Timestamp
+	24, // 24: pensieve.v1.TimelineDiffRequest.to:type_name -> google.protobuf.Timestamp
+	1,  // 25: pensieve.v1.ReinforceRequest.anchors:type_name -> pensieve.v1.Anchor
+	3,  // 26: pensieve.v1.Memory.Ingest:input_type -> pensieve.v1.IngestRequest
+	5,  // 27: pensieve.v1.Memory.Replay:input_type -> pensieve.v1.ReplayRequest
+	6,  // 28: pensieve.v1.Memory.Window:input_type -> pensieve.v1.WindowRequest
+	7,  // 29: pensieve.v1.Memory.Latest:input_type -> pensieve.v1.LatestRequest
+	12, // 30: pensieve.v1.Retrieval.RetrieveTimelineWindow:input_type -> pensieve.v1.TimelineWindowRequest
+	13, // 31: pensieve.v1.Retrieval.RetrieveConversationReplay:input_type -> pensieve.v1.ConversationReplayRequest
+	14, // 32: pensieve.v1.Retrieval.RetrieveEpisodeReplay:input_type -> pensieve.v1.EpisodeReplayRequest
+	15, // 33: pensieve.v1.Retrieval.RetrieveRangeAround:input_type -> pensieve.v1.RangeAroundRequest
+	16, // 34: pensieve.v1.Retrieval.RetrieveSemanticToTimeline:input_type -> pensieve.v1.SemanticRequest
+	16, // 35: pensieve.v1.Retrieval.RetrieveSemanticToEpisode:input_type -> pensieve.v1.SemanticRequest
+	17, // 36: pensieve.v1.Retrieval.RetrieveCausalChain:input_type -> pensieve.v1.CausalChainRequest
+	18, // 37: pensieve.v1.Retrieval.RetrieveGraphToTimeline:input_type -> pensieve.v1.GraphToTimelineRequest
+	19, // 38: pensieve.v1.Retrieval.RetrieveBeliefState:input_type -> pensieve.v1.BeliefStateRequest
+	20, // 39: pensieve.v1.Retrieval.RetrieveTimelineDiff:input_type -> pensieve.v1.TimelineDiffRequest
+	21, // 40: pensieve.v1.Retrieval.RetrieveEvolution:input_type -> pensieve.v1.EvolutionRequest
+	22, // 41: pensieve.v1.Reinforcement.Reinforce:input_type -> pensieve.v1.ReinforceRequest
+	4,  // 42: pensieve.v1.Memory.Ingest:output_type -> pensieve.v1.IngestResponse
+	8,  // 43: pensieve.v1.Memory.Replay:output_type -> pensieve.v1.RecordsResponse
+	8,  // 44: pensieve.v1.Memory.Window:output_type -> pensieve.v1.RecordsResponse
+	8,  // 45: pensieve.v1.Memory.Latest:output_type -> pensieve.v1.RecordsResponse
+	11, // 46: pensieve.v1.Retrieval.RetrieveTimelineWindow:output_type -> pensieve.v1.EvidencePage
+	11, // 47: pensieve.v1.Retrieval.RetrieveConversationReplay:output_type -> pensieve.v1.EvidencePage
+	11, // 48: pensieve.v1.Retrieval.RetrieveEpisodeReplay:output_type -> pensieve.v1.EvidencePage
+	11, // 49: pensieve.v1.Retrieval.RetrieveRangeAround:output_type -> pensieve.v1.EvidencePage
+	11, // 50: pensieve.v1.Retrieval.RetrieveSemanticToTimeline:output_type -> pensieve.v1.EvidencePage
+	11, // 51: pensieve.v1.Retrieval.RetrieveSemanticToEpisode:output_type -> pensieve.v1.EvidencePage
+	11, // 52: pensieve.v1.Retrieval.RetrieveCausalChain:output_type -> pensieve.v1.EvidencePage
+	11, // 53: pensieve.v1.Retrieval.RetrieveGraphToTimeline:output_type -> pensieve.v1.EvidencePage
+	11, // 54: pensieve.v1.Retrieval.RetrieveBeliefState:output_type -> pensieve.v1.EvidencePage
+	11, // 55: pensieve.v1.Retrieval.RetrieveTimelineDiff:output_type -> pensieve.v1.EvidencePage
+	11, // 56: pensieve.v1.Retrieval.RetrieveEvolution:output_type -> pensieve.v1.EvidencePage
+	23, // 57: pensieve.v1.Reinforcement.Reinforce:output_type -> pensieve.v1.ReinforceResponse
+	42, // [42:58] is the sub-list for method output_type
+	26, // [26:42] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_pensieve_v1_pensieve_proto_init() }
@@ -643,13 +2020,14 @@ func file_pensieve_v1_pensieve_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pensieve_v1_pensieve_proto_rawDesc), len(file_pensieve_v1_pensieve_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   8,
+			NumEnums:      1,
+			NumMessages:   23,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   3,
 		},
 		GoTypes:           file_pensieve_v1_pensieve_proto_goTypes,
 		DependencyIndexes: file_pensieve_v1_pensieve_proto_depIdxs,
+		EnumInfos:         file_pensieve_v1_pensieve_proto_enumTypes,
 		MessageInfos:      file_pensieve_v1_pensieve_proto_msgTypes,
 	}.Build()
 	File_pensieve_v1_pensieve_proto = out.File

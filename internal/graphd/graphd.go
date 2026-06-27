@@ -144,6 +144,8 @@ func build(ev graphsync.Event) ([]graph.Node, []graph.Edge, error) {
 		return buildCausal(ev)
 	case enrichment.EventSupersedes, enrichment.EventRevises:
 		return buildBelief(ev)
+	case enrichment.EventConsolidatedMemoryCreated:
+		return buildConsolidated(ev)
 	default:
 		return nil, nil, nil // *_extracted: drained as a no-op (participation deferred)
 	}
@@ -211,6 +213,56 @@ func causalEdgeType(linkType string) graph.EdgeType {
 	default:
 		return graph.EdgeBackReference
 	}
+}
+
+// consolidationPayload mirrors the consolidated daemon's self-sufficient outbox payload
+// (spec §5.6): graphd writes the ConsolidatedMemory node + its edges straight from it.
+type consolidationPayload struct {
+	ConsolidatedMemoryID string     `json:"consolidated_memory_id"`
+	EpisodeID            string     `json:"episode_id"`
+	ParticipantID        string     `json:"participant_id"`
+	ConversationID       string     `json:"conversation_id"`
+	Summary              endpoint   `json:"summary"`
+	Pivotal              []endpoint `json:"pivotal"`
+}
+
+// buildConsolidated projects a consolidation: a ConsolidatedMemory node, an Episode node, a
+// belongs_to_episode edge, and an expands_on edge to each pivotal turn (§5.6/§13 CG1). This
+// is NEW code — graphd.build() is a closed switch, so the consolidation projection required
+// a new event type, this build case, a new node label, and two new edge types.
+func buildConsolidated(ev graphsync.Event) ([]graph.Node, []graph.Edge, error) {
+	var p consolidationPayload
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		return nil, nil, fmt.Errorf("consolidation payload: %w", err)
+	}
+	participant := ev.ParticipantID
+	episodeUUID, err := uuid.Parse(p.EpisodeID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("consolidation episode_id: %w", err)
+	}
+	// Anchor every node at the summary record (within the episode), tagged with the episode.
+	anc, err := p.Summary.anchored(participant, p.Summary.Confidence)
+	if err != nil {
+		return nil, nil, err
+	}
+	anc.EpisodeID = &episodeUUID
+
+	cmNode := graph.Node{Key: "cm:" + p.ConsolidatedMemoryID, Label: graph.LabelConsolidatedMemory, Anchored: anc}
+	epNode := graph.Node{Key: "ep:" + p.EpisodeID, Label: graph.LabelEpisode, Anchored: anc}
+	nodes := []graph.Node{cmNode, epNode}
+	edges := []graph.Edge{{Type: graph.EdgeBelongsToEpisode, From: cmNode.Key, To: epNode.Key, Anchored: anc}}
+
+	for _, pv := range p.Pivotal {
+		pa, err := pv.anchored(participant, pv.Confidence)
+		if err != nil {
+			return nil, nil, err
+		}
+		pa.EpisodeID = &episodeUUID
+		pvNode := graph.Node{Key: "rec:" + pv.RecordID, Label: graph.LabelTimelineRecord, Anchored: pa}
+		nodes = append(nodes, pvNode)
+		edges = append(edges, graph.Edge{Type: graph.EdgeExpandsOn, From: cmNode.Key, To: pvNode.Key, Anchored: anc})
+	}
+	return nodes, edges, nil
 }
 
 type beliefPayload struct {

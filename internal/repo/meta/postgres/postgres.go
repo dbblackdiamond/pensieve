@@ -191,6 +191,102 @@ func (s *Store) ListPendingReady(ctx context.Context, stage, dependsOn meta.Stag
 	return out, rows.Err()
 }
 
+// BumpReinforcement implements meta.Store with windowed dedup per (anchor, signal), in one
+// transaction per call: for each anchor, the reinforcement_signals UPSERT only "wins"
+// (updates last_at) when the prior signal is older than the window; only a winning UPSERT
+// bumps retrieval_reinforcement_count. A retried batch within the window is a no-op.
+func (s *Store) BumpReinforcement(ctx context.Context, anchors []memory.Anchor, signal string, atMicros, windowMicros int64) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("postgres bump begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	for _, a := range anchors {
+		// Skip anchors with no processing_state row, so the dedup window is never "consumed"
+		// for a record that has nothing to reinforce (matches the mem adapter; otherwise a
+		// pre-InitProcessing bump would silently swallow a later real signal — §13/M6 parity).
+		var exists bool
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM processing_state WHERE timeline_record_id = $1 AND ts_micros = $2)`,
+			a.RecordID.String(), a.TSMicros).Scan(&exists); err != nil {
+			return fmt.Errorf("postgres bump exists: %w", err)
+		}
+		if !exists {
+			continue
+		}
+		var counted bool
+		// The UPSERT updates last_at only when outside the window (or on first insert), and
+		// RETURNING tells us whether this call counts.
+		err := tx.QueryRow(ctx, `
+			INSERT INTO reinforcement_signals (timeline_record_id, ts_micros, signal, last_at_micros)
+			VALUES ($1, $2, $3, $4)
+			ON CONFLICT (timeline_record_id, ts_micros, signal) DO UPDATE
+				SET last_at_micros = EXCLUDED.last_at_micros
+				WHERE reinforcement_signals.last_at_micros <= EXCLUDED.last_at_micros - $5
+			RETURNING true`,
+			a.RecordID.String(), a.TSMicros, signal, atMicros, windowMicros).Scan(&counted)
+		if err == pgx.ErrNoRows {
+			continue // within the window — the conditional UPDATE matched no row; do not count
+		}
+		if err != nil {
+			return fmt.Errorf("postgres bump signal: %w", err)
+		}
+		if counted {
+			if _, err := tx.Exec(ctx, `
+				UPDATE processing_state
+				SET retrieval_reinforcement_count = retrieval_reinforcement_count + 1, updated_at = now()
+				WHERE timeline_record_id = $1 AND ts_micros = $2`,
+				a.RecordID.String(), a.TSMicros); err != nil {
+				return fmt.Errorf("postgres bump count: %w", err)
+			}
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// SetPriority implements meta.Store.
+func (s *Store) SetPriority(ctx context.Context, anchor memory.Anchor, priority string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE processing_state SET processing_priority = $3, updated_at = now()
+		WHERE timeline_record_id = $1 AND ts_micros = $2`,
+		anchor.RecordID.String(), anchor.TSMicros, priority)
+	if err != nil {
+		return fmt.Errorf("postgres set priority: %w", err)
+	}
+	return nil
+}
+
+// ListReinforced implements meta.Store: normal-priority anchors with count >= minCount,
+// most-reinforced first, capped at limit.
+func (s *Store) ListReinforced(ctx context.Context, minCount, limit int) ([]memory.Anchor, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT timeline_record_id, ts_micros FROM processing_state
+		WHERE processing_priority = 'normal' AND retrieval_reinforcement_count >= $1
+		ORDER BY retrieval_reinforcement_count DESC, timeline_record_id
+		LIMIT $2`, minCount, limit)
+	if err != nil {
+		return nil, fmt.Errorf("postgres list reinforced: %w", err)
+	}
+	defer rows.Close()
+	var out []memory.Anchor
+	for rows.Next() {
+		var idStr string
+		var micros int64
+		if err := rows.Scan(&idStr, &micros); err != nil {
+			return nil, err
+		}
+		a, err := anchorFromText(idStr, micros)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 func scanState(row pgx.Row) (meta.ProcessingState, memory.Anchor, error) {
 	var (
 		idStr                                       string

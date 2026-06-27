@@ -13,14 +13,25 @@ import (
 
 // Store is a concurrency-safe in-memory MetadataStore.
 type Store struct {
-	mu    sync.RWMutex
-	rows  map[memory.Anchor]meta.ProcessingState
-	clock func() time.Time
+	mu      sync.RWMutex
+	rows    map[memory.Anchor]meta.ProcessingState
+	lastSig map[sigKey]int64 // dedup ledger: (anchor, signal) -> last counted micros
+	clock   func() time.Time
+}
+
+// sigKey is the dedup key for reinforcement signals.
+type sigKey struct {
+	anchor memory.Anchor
+	signal string
 }
 
 // New returns an empty in-memory meta store.
 func New() *Store {
-	return &Store{rows: make(map[memory.Anchor]meta.ProcessingState), clock: time.Now}
+	return &Store{
+		rows:    make(map[memory.Anchor]meta.ProcessingState),
+		lastSig: make(map[sigKey]int64),
+		clock:   time.Now,
+	}
 }
 
 // InitProcessing implements meta.Store. It is an idempotent upsert: an existing
@@ -176,6 +187,84 @@ func (s *Store) ListPendingReady(ctx context.Context, stage, dependsOn meta.Stag
 		ready = ready[:limit]
 	}
 	return ready, nil
+}
+
+// BumpReinforcement implements meta.Store with windowed dedup per (anchor, signal).
+func (s *Store) BumpReinforcement(ctx context.Context, anchors []memory.Anchor, signal string, atMicros, windowMicros int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, a := range anchors {
+		ps, ok := s.rows[a]
+		if !ok {
+			continue // no processing_state row — nothing to reinforce
+		}
+		k := sigKey{anchor: a, signal: signal}
+		if last, seen := s.lastSig[k]; seen && atMicros-last < windowMicros {
+			continue // within the dedup window — do not re-count
+		}
+		s.lastSig[k] = atMicros
+		ps.ReinforcementCount++
+		ps.UpdatedAt = s.clock().UTC()
+		s.rows[a] = ps
+	}
+	return nil
+}
+
+// SetPriority implements meta.Store.
+func (s *Store) SetPriority(ctx context.Context, anchor memory.Anchor, priority string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ps, ok := s.rows[anchor]
+	if !ok {
+		return nil
+	}
+	ps.Priority = priority
+	ps.UpdatedAt = s.clock().UTC()
+	s.rows[anchor] = ps
+	return nil
+}
+
+// ListReinforced implements meta.Store: normal-priority anchors with count >= minCount,
+// most-reinforced first (then by anchor for determinism), capped at limit.
+func (s *Store) ListReinforced(ctx context.Context, minCount, limit int) ([]memory.Anchor, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		return nil, nil
+	}
+	s.mu.RLock()
+	type rc struct {
+		a memory.Anchor
+		c int
+	}
+	var cand []rc
+	for a, ps := range s.rows {
+		if ps.Priority == meta.PriorityNormal && ps.ReinforcementCount >= minCount {
+			cand = append(cand, rc{a, ps.ReinforcementCount})
+		}
+	}
+	s.mu.RUnlock()
+	sort.Slice(cand, func(i, j int) bool {
+		if cand[i].c != cand[j].c {
+			return cand[i].c > cand[j].c
+		}
+		return cand[i].a.RecordID.String() < cand[j].a.RecordID.String()
+	})
+	if len(cand) > limit {
+		cand = cand[:limit]
+	}
+	out := make([]memory.Anchor, len(cand))
+	for i, c := range cand {
+		out[i] = c.a
+	}
+	return out, nil
 }
 
 func statusFor(ps meta.ProcessingState, stage meta.Stage) meta.StageStatus {

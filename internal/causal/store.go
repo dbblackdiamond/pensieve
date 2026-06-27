@@ -112,4 +112,9 @@ type Store interface {
 	// opts, returning the traversed links in walk order. Cycles terminate via a
 	// visited set; the walk never exceeds MaxDepth or Limit.
 	Chain(ctx context.Context, seed memory.Anchor, opts ChainOptions) ([]Link, error)
+
+	// IsTarget reports whether the anchor is the TARGET of any causal link — i.e. an
+	// earlier record some later record depends on. A causal target is load-bearing for
+	// causal_chain_replay and is never tombstone-eligible (§5.4/§13 M4).
+	IsTarget(ctx context.Context, anchor memory.Anchor) (bool, error)
 }

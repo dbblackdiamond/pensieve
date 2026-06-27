@@ -83,6 +83,20 @@ type Store interface {
 	// oldest first. Backs reconciliation/backfill.
 	ListPending(ctx context.Context, stage Stage, limit int) ([]memory.Anchor, error)
 
+	// BumpReinforcement increments retrieval_reinforcement_count for each anchor, recording
+	// the signal kind, DEDUP-WINDOWED: a (anchor, signal) already counted within windowMicros
+	// of atMicros is NOT re-counted (§7/§13 M6), so an at-least-once retry of a whole answer's
+	// evidence batch does not inflate salience. Anchors with no processing_state row are skipped.
+	BumpReinforcement(ctx context.Context, anchors []memory.Anchor, signal string, atMicros, windowMicros int64) error
+
+	// SetPriority sets processing_priority for a record (retrieval-based promotion, §5.6).
+	SetPriority(ctx context.Context, anchor memory.Anchor, priority string) error
+
+	// ListReinforced returns up to limit normal-priority anchors whose
+	// retrieval_reinforcement_count is at least minCount, most-reinforced first. The
+	// per-cycle promotion budget is the caller's `limit` (§13/M6 runaway guard).
+	ListReinforced(ctx context.Context, minCount, limit int) ([]memory.Anchor, error)
+
 	// ListPendingReady returns up to limit anchors that are pending `stage` AND have
 	// `dependsOn` already done, oldest first. It is the dependency-aware sweep: a
 	// downstream stage (e.g. belief, which needs extraction) uses it so records still

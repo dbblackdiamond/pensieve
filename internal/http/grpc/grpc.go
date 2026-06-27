@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
@@ -16,15 +17,19 @@ import (
 
 	pb "github.com/dbblackdiamond/pensieve/internal/genproto/pensievev1"
 	"github.com/dbblackdiamond/pensieve/internal/memoryapi"
+	"github.com/dbblackdiamond/pensieve/internal/retrieval"
 	"github.com/dbblackdiamond/pensieve/pkg/logging"
 )
 
 // Server wraps a gRPC server with health reporting and graceful shutdown.
 type Server struct {
-	addr   string
-	srv    *grpc.Server
-	health *health.Server
-	memory *memoryapi.Service
+	addr      string
+	srv       *grpc.Server
+	health    *health.Server
+	memory    *memoryapi.Service
+	retriever *retrieval.Retriever
+	reinforce Reinforcer
+	now       func() int64
 }
 
 // Option configures the gRPC server.
@@ -34,6 +39,18 @@ type Option func(*Server)
 // serves only health + reflection.
 func WithMemory(svc *memoryapi.Service) Option {
 	return func(s *Server) { s.memory = svc }
+}
+
+// WithRetrieval registers the Phase-5 Retrieval service (the timeline-anchored
+// retrieval primitives the external orchestrator composes).
+func WithRetrieval(r *retrieval.Retriever) Option {
+	return func(s *Server) { s.retriever = r }
+}
+
+// WithReinforcement registers the Phase-5 Reinforcement write API. now supplies the
+// server clock for signals sent without an explicit timestamp (nil = time.Now).
+func WithReinforcement(store Reinforcer, now func() int64) Option {
+	return func(s *Server) { s.reinforce, s.now = store, now }
 }
 
 // New builds a gRPC server bound to addr with the health service and reflection
@@ -47,6 +64,16 @@ func New(addr string, opts ...Option) *Server {
 	reflection.Register(s.srv)
 	if s.memory != nil {
 		pb.RegisterMemoryServer(s.srv, &memoryHandler{svc: s.memory})
+	}
+	if s.retriever != nil {
+		pb.RegisterRetrievalServer(s.srv, &retrievalHandler{ret: s.retriever})
+	}
+	if s.reinforce != nil {
+		now := s.now
+		if now == nil {
+			now = func() int64 { return time.Now().UTC().UnixMicro() }
+		}
+		pb.RegisterReinforcementServer(s.srv, &reinforcementHandler{store: s.reinforce, now: now})
 	}
 	return s
 }

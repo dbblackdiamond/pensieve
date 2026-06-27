@@ -239,3 +239,597 @@ var Memory_ServiceDesc = grpc.ServiceDesc{
 	Streams:  []grpc.StreamDesc{},
 	Metadata: "pensieve/v1/pensieve.proto",
 }
+
+const (
+	Retrieval_RetrieveTimelineWindow_FullMethodName     = "/pensieve.v1.Retrieval/RetrieveTimelineWindow"
+	Retrieval_RetrieveConversationReplay_FullMethodName = "/pensieve.v1.Retrieval/RetrieveConversationReplay"
+	Retrieval_RetrieveEpisodeReplay_FullMethodName      = "/pensieve.v1.Retrieval/RetrieveEpisodeReplay"
+	Retrieval_RetrieveRangeAround_FullMethodName        = "/pensieve.v1.Retrieval/RetrieveRangeAround"
+	Retrieval_RetrieveSemanticToTimeline_FullMethodName = "/pensieve.v1.Retrieval/RetrieveSemanticToTimeline"
+	Retrieval_RetrieveSemanticToEpisode_FullMethodName  = "/pensieve.v1.Retrieval/RetrieveSemanticToEpisode"
+	Retrieval_RetrieveCausalChain_FullMethodName        = "/pensieve.v1.Retrieval/RetrieveCausalChain"
+	Retrieval_RetrieveGraphToTimeline_FullMethodName    = "/pensieve.v1.Retrieval/RetrieveGraphToTimeline"
+	Retrieval_RetrieveBeliefState_FullMethodName        = "/pensieve.v1.Retrieval/RetrieveBeliefState"
+	Retrieval_RetrieveTimelineDiff_FullMethodName       = "/pensieve.v1.Retrieval/RetrieveTimelineDiff"
+	Retrieval_RetrieveEvolution_FullMethodName          = "/pensieve.v1.Retrieval/RetrieveEvolution"
+)
+
+// RetrievalClient is the client API for Retrieval service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// Retrieval exposes each §17.7 strategy as a discrete bounded + cursored endpoint.
+type RetrievalClient interface {
+	RetrieveTimelineWindow(ctx context.Context, in *TimelineWindowRequest, opts ...grpc.CallOption) (*EvidencePage, error)
+	RetrieveConversationReplay(ctx context.Context, in *ConversationReplayRequest, opts ...grpc.CallOption) (*EvidencePage, error)
+	RetrieveEpisodeReplay(ctx context.Context, in *EpisodeReplayRequest, opts ...grpc.CallOption) (*EvidencePage, error)
+	RetrieveRangeAround(ctx context.Context, in *RangeAroundRequest, opts ...grpc.CallOption) (*EvidencePage, error)
+	RetrieveSemanticToTimeline(ctx context.Context, in *SemanticRequest, opts ...grpc.CallOption) (*EvidencePage, error)
+	RetrieveSemanticToEpisode(ctx context.Context, in *SemanticRequest, opts ...grpc.CallOption) (*EvidencePage, error)
+	RetrieveCausalChain(ctx context.Context, in *CausalChainRequest, opts ...grpc.CallOption) (*EvidencePage, error)
+	RetrieveGraphToTimeline(ctx context.Context, in *GraphToTimelineRequest, opts ...grpc.CallOption) (*EvidencePage, error)
+	RetrieveBeliefState(ctx context.Context, in *BeliefStateRequest, opts ...grpc.CallOption) (*EvidencePage, error)
+	RetrieveTimelineDiff(ctx context.Context, in *TimelineDiffRequest, opts ...grpc.CallOption) (*EvidencePage, error)
+	RetrieveEvolution(ctx context.Context, in *EvolutionRequest, opts ...grpc.CallOption) (*EvidencePage, error)
+}
+
+type retrievalClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewRetrievalClient(cc grpc.ClientConnInterface) RetrievalClient {
+	return &retrievalClient{cc}
+}
+
+func (c *retrievalClient) RetrieveTimelineWindow(ctx context.Context, in *TimelineWindowRequest, opts ...grpc.CallOption) (*EvidencePage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EvidencePage)
+	err := c.cc.Invoke(ctx, Retrieval_RetrieveTimelineWindow_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *retrievalClient) RetrieveConversationReplay(ctx context.Context, in *ConversationReplayRequest, opts ...grpc.CallOption) (*EvidencePage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EvidencePage)
+	err := c.cc.Invoke(ctx, Retrieval_RetrieveConversationReplay_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *retrievalClient) RetrieveEpisodeReplay(ctx context.Context, in *EpisodeReplayRequest, opts ...grpc.CallOption) (*EvidencePage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EvidencePage)
+	err := c.cc.Invoke(ctx, Retrieval_RetrieveEpisodeReplay_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *retrievalClient) RetrieveRangeAround(ctx context.Context, in *RangeAroundRequest, opts ...grpc.CallOption) (*EvidencePage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EvidencePage)
+	err := c.cc.Invoke(ctx, Retrieval_RetrieveRangeAround_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *retrievalClient) RetrieveSemanticToTimeline(ctx context.Context, in *SemanticRequest, opts ...grpc.CallOption) (*EvidencePage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EvidencePage)
+	err := c.cc.Invoke(ctx, Retrieval_RetrieveSemanticToTimeline_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *retrievalClient) RetrieveSemanticToEpisode(ctx context.Context, in *SemanticRequest, opts ...grpc.CallOption) (*EvidencePage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EvidencePage)
+	err := c.cc.Invoke(ctx, Retrieval_RetrieveSemanticToEpisode_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *retrievalClient) RetrieveCausalChain(ctx context.Context, in *CausalChainRequest, opts ...grpc.CallOption) (*EvidencePage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EvidencePage)
+	err := c.cc.Invoke(ctx, Retrieval_RetrieveCausalChain_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *retrievalClient) RetrieveGraphToTimeline(ctx context.Context, in *GraphToTimelineRequest, opts ...grpc.CallOption) (*EvidencePage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EvidencePage)
+	err := c.cc.Invoke(ctx, Retrieval_RetrieveGraphToTimeline_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *retrievalClient) RetrieveBeliefState(ctx context.Context, in *BeliefStateRequest, opts ...grpc.CallOption) (*EvidencePage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EvidencePage)
+	err := c.cc.Invoke(ctx, Retrieval_RetrieveBeliefState_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *retrievalClient) RetrieveTimelineDiff(ctx context.Context, in *TimelineDiffRequest, opts ...grpc.CallOption) (*EvidencePage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EvidencePage)
+	err := c.cc.Invoke(ctx, Retrieval_RetrieveTimelineDiff_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *retrievalClient) RetrieveEvolution(ctx context.Context, in *EvolutionRequest, opts ...grpc.CallOption) (*EvidencePage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EvidencePage)
+	err := c.cc.Invoke(ctx, Retrieval_RetrieveEvolution_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// RetrievalServer is the server API for Retrieval service.
+// All implementations must embed UnimplementedRetrievalServer
+// for forward compatibility.
+//
+// Retrieval exposes each §17.7 strategy as a discrete bounded + cursored endpoint.
+type RetrievalServer interface {
+	RetrieveTimelineWindow(context.Context, *TimelineWindowRequest) (*EvidencePage, error)
+	RetrieveConversationReplay(context.Context, *ConversationReplayRequest) (*EvidencePage, error)
+	RetrieveEpisodeReplay(context.Context, *EpisodeReplayRequest) (*EvidencePage, error)
+	RetrieveRangeAround(context.Context, *RangeAroundRequest) (*EvidencePage, error)
+	RetrieveSemanticToTimeline(context.Context, *SemanticRequest) (*EvidencePage, error)
+	RetrieveSemanticToEpisode(context.Context, *SemanticRequest) (*EvidencePage, error)
+	RetrieveCausalChain(context.Context, *CausalChainRequest) (*EvidencePage, error)
+	RetrieveGraphToTimeline(context.Context, *GraphToTimelineRequest) (*EvidencePage, error)
+	RetrieveBeliefState(context.Context, *BeliefStateRequest) (*EvidencePage, error)
+	RetrieveTimelineDiff(context.Context, *TimelineDiffRequest) (*EvidencePage, error)
+	RetrieveEvolution(context.Context, *EvolutionRequest) (*EvidencePage, error)
+	mustEmbedUnimplementedRetrievalServer()
+}
+
+// UnimplementedRetrievalServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedRetrievalServer struct{}
+
+func (UnimplementedRetrievalServer) RetrieveTimelineWindow(context.Context, *TimelineWindowRequest) (*EvidencePage, error) {
+	return nil, status.Error(codes.Unimplemented, "method RetrieveTimelineWindow not implemented")
+}
+func (UnimplementedRetrievalServer) RetrieveConversationReplay(context.Context, *ConversationReplayRequest) (*EvidencePage, error) {
+	return nil, status.Error(codes.Unimplemented, "method RetrieveConversationReplay not implemented")
+}
+func (UnimplementedRetrievalServer) RetrieveEpisodeReplay(context.Context, *EpisodeReplayRequest) (*EvidencePage, error) {
+	return nil, status.Error(codes.Unimplemented, "method RetrieveEpisodeReplay not implemented")
+}
+func (UnimplementedRetrievalServer) RetrieveRangeAround(context.Context, *RangeAroundRequest) (*EvidencePage, error) {
+	return nil, status.Error(codes.Unimplemented, "method RetrieveRangeAround not implemented")
+}
+func (UnimplementedRetrievalServer) RetrieveSemanticToTimeline(context.Context, *SemanticRequest) (*EvidencePage, error) {
+	return nil, status.Error(codes.Unimplemented, "method RetrieveSemanticToTimeline not implemented")
+}
+func (UnimplementedRetrievalServer) RetrieveSemanticToEpisode(context.Context, *SemanticRequest) (*EvidencePage, error) {
+	return nil, status.Error(codes.Unimplemented, "method RetrieveSemanticToEpisode not implemented")
+}
+func (UnimplementedRetrievalServer) RetrieveCausalChain(context.Context, *CausalChainRequest) (*EvidencePage, error) {
+	return nil, status.Error(codes.Unimplemented, "method RetrieveCausalChain not implemented")
+}
+func (UnimplementedRetrievalServer) RetrieveGraphToTimeline(context.Context, *GraphToTimelineRequest) (*EvidencePage, error) {
+	return nil, status.Error(codes.Unimplemented, "method RetrieveGraphToTimeline not implemented")
+}
+func (UnimplementedRetrievalServer) RetrieveBeliefState(context.Context, *BeliefStateRequest) (*EvidencePage, error) {
+	return nil, status.Error(codes.Unimplemented, "method RetrieveBeliefState not implemented")
+}
+func (UnimplementedRetrievalServer) RetrieveTimelineDiff(context.Context, *TimelineDiffRequest) (*EvidencePage, error) {
+	return nil, status.Error(codes.Unimplemented, "method RetrieveTimelineDiff not implemented")
+}
+func (UnimplementedRetrievalServer) RetrieveEvolution(context.Context, *EvolutionRequest) (*EvidencePage, error) {
+	return nil, status.Error(codes.Unimplemented, "method RetrieveEvolution not implemented")
+}
+func (UnimplementedRetrievalServer) mustEmbedUnimplementedRetrievalServer() {}
+func (UnimplementedRetrievalServer) testEmbeddedByValue()                   {}
+
+// UnsafeRetrievalServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to RetrievalServer will
+// result in compilation errors.
+type UnsafeRetrievalServer interface {
+	mustEmbedUnimplementedRetrievalServer()
+}
+
+func RegisterRetrievalServer(s grpc.ServiceRegistrar, srv RetrievalServer) {
+	// If the following call panics, it indicates UnimplementedRetrievalServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&Retrieval_ServiceDesc, srv)
+}
+
+func _Retrieval_RetrieveTimelineWindow_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TimelineWindowRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RetrievalServer).RetrieveTimelineWindow(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Retrieval_RetrieveTimelineWindow_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RetrievalServer).RetrieveTimelineWindow(ctx, req.(*TimelineWindowRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Retrieval_RetrieveConversationReplay_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConversationReplayRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RetrievalServer).RetrieveConversationReplay(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Retrieval_RetrieveConversationReplay_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RetrievalServer).RetrieveConversationReplay(ctx, req.(*ConversationReplayRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Retrieval_RetrieveEpisodeReplay_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EpisodeReplayRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RetrievalServer).RetrieveEpisodeReplay(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Retrieval_RetrieveEpisodeReplay_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RetrievalServer).RetrieveEpisodeReplay(ctx, req.(*EpisodeReplayRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Retrieval_RetrieveRangeAround_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RangeAroundRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RetrievalServer).RetrieveRangeAround(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Retrieval_RetrieveRangeAround_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RetrievalServer).RetrieveRangeAround(ctx, req.(*RangeAroundRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Retrieval_RetrieveSemanticToTimeline_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SemanticRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RetrievalServer).RetrieveSemanticToTimeline(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Retrieval_RetrieveSemanticToTimeline_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RetrievalServer).RetrieveSemanticToTimeline(ctx, req.(*SemanticRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Retrieval_RetrieveSemanticToEpisode_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SemanticRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RetrievalServer).RetrieveSemanticToEpisode(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Retrieval_RetrieveSemanticToEpisode_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RetrievalServer).RetrieveSemanticToEpisode(ctx, req.(*SemanticRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Retrieval_RetrieveCausalChain_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CausalChainRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RetrievalServer).RetrieveCausalChain(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Retrieval_RetrieveCausalChain_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RetrievalServer).RetrieveCausalChain(ctx, req.(*CausalChainRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Retrieval_RetrieveGraphToTimeline_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GraphToTimelineRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RetrievalServer).RetrieveGraphToTimeline(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Retrieval_RetrieveGraphToTimeline_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RetrievalServer).RetrieveGraphToTimeline(ctx, req.(*GraphToTimelineRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Retrieval_RetrieveBeliefState_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(BeliefStateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RetrievalServer).RetrieveBeliefState(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Retrieval_RetrieveBeliefState_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RetrievalServer).RetrieveBeliefState(ctx, req.(*BeliefStateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Retrieval_RetrieveTimelineDiff_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TimelineDiffRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RetrievalServer).RetrieveTimelineDiff(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Retrieval_RetrieveTimelineDiff_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RetrievalServer).RetrieveTimelineDiff(ctx, req.(*TimelineDiffRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Retrieval_RetrieveEvolution_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EvolutionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RetrievalServer).RetrieveEvolution(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Retrieval_RetrieveEvolution_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RetrievalServer).RetrieveEvolution(ctx, req.(*EvolutionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// Retrieval_ServiceDesc is the grpc.ServiceDesc for Retrieval service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var Retrieval_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "pensieve.v1.Retrieval",
+	HandlerType: (*RetrievalServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "RetrieveTimelineWindow",
+			Handler:    _Retrieval_RetrieveTimelineWindow_Handler,
+		},
+		{
+			MethodName: "RetrieveConversationReplay",
+			Handler:    _Retrieval_RetrieveConversationReplay_Handler,
+		},
+		{
+			MethodName: "RetrieveEpisodeReplay",
+			Handler:    _Retrieval_RetrieveEpisodeReplay_Handler,
+		},
+		{
+			MethodName: "RetrieveRangeAround",
+			Handler:    _Retrieval_RetrieveRangeAround_Handler,
+		},
+		{
+			MethodName: "RetrieveSemanticToTimeline",
+			Handler:    _Retrieval_RetrieveSemanticToTimeline_Handler,
+		},
+		{
+			MethodName: "RetrieveSemanticToEpisode",
+			Handler:    _Retrieval_RetrieveSemanticToEpisode_Handler,
+		},
+		{
+			MethodName: "RetrieveCausalChain",
+			Handler:    _Retrieval_RetrieveCausalChain_Handler,
+		},
+		{
+			MethodName: "RetrieveGraphToTimeline",
+			Handler:    _Retrieval_RetrieveGraphToTimeline_Handler,
+		},
+		{
+			MethodName: "RetrieveBeliefState",
+			Handler:    _Retrieval_RetrieveBeliefState_Handler,
+		},
+		{
+			MethodName: "RetrieveTimelineDiff",
+			Handler:    _Retrieval_RetrieveTimelineDiff_Handler,
+		},
+		{
+			MethodName: "RetrieveEvolution",
+			Handler:    _Retrieval_RetrieveEvolution_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "pensieve/v1/pensieve.proto",
+}
+
+const (
+	Reinforcement_Reinforce_FullMethodName = "/pensieve.v1.Reinforcement/Reinforce"
+)
+
+// ReinforcementClient is the client API for Reinforcement service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// Reinforcement is the §17.9 write API: the orchestrator reports which records it used,
+// dedup-windowed so a retried batch does not inflate salience.
+type ReinforcementClient interface {
+	Reinforce(ctx context.Context, in *ReinforceRequest, opts ...grpc.CallOption) (*ReinforceResponse, error)
+}
+
+type reinforcementClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewReinforcementClient(cc grpc.ClientConnInterface) ReinforcementClient {
+	return &reinforcementClient{cc}
+}
+
+func (c *reinforcementClient) Reinforce(ctx context.Context, in *ReinforceRequest, opts ...grpc.CallOption) (*ReinforceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReinforceResponse)
+	err := c.cc.Invoke(ctx, Reinforcement_Reinforce_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ReinforcementServer is the server API for Reinforcement service.
+// All implementations must embed UnimplementedReinforcementServer
+// for forward compatibility.
+//
+// Reinforcement is the §17.9 write API: the orchestrator reports which records it used,
+// dedup-windowed so a retried batch does not inflate salience.
+type ReinforcementServer interface {
+	Reinforce(context.Context, *ReinforceRequest) (*ReinforceResponse, error)
+	mustEmbedUnimplementedReinforcementServer()
+}
+
+// UnimplementedReinforcementServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedReinforcementServer struct{}
+
+func (UnimplementedReinforcementServer) Reinforce(context.Context, *ReinforceRequest) (*ReinforceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Reinforce not implemented")
+}
+func (UnimplementedReinforcementServer) mustEmbedUnimplementedReinforcementServer() {}
+func (UnimplementedReinforcementServer) testEmbeddedByValue()                       {}
+
+// UnsafeReinforcementServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to ReinforcementServer will
+// result in compilation errors.
+type UnsafeReinforcementServer interface {
+	mustEmbedUnimplementedReinforcementServer()
+}
+
+func RegisterReinforcementServer(s grpc.ServiceRegistrar, srv ReinforcementServer) {
+	// If the following call panics, it indicates UnimplementedReinforcementServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&Reinforcement_ServiceDesc, srv)
+}
+
+func _Reinforcement_Reinforce_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReinforceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ReinforcementServer).Reinforce(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Reinforcement_Reinforce_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ReinforcementServer).Reinforce(ctx, req.(*ReinforceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// Reinforcement_ServiceDesc is the grpc.ServiceDesc for Reinforcement service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var Reinforcement_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "pensieve.v1.Reinforcement",
+	HandlerType: (*ReinforcementServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "Reinforce",
+			Handler:    _Reinforcement_Reinforce_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "pensieve/v1/pensieve.proto",
+}

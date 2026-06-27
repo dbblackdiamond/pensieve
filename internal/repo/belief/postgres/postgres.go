@@ -167,6 +167,21 @@ func (s *Store) AsKnownAt(ctx context.Context, participantID uuid.UUID, subject 
 	return out, rows.Err()
 }
 
+// HasActiveBySource implements belief.Store: whether any active assertion was extracted
+// from the given source record.
+func (s *Store) HasActiveBySource(ctx context.Context, source memory.Anchor) (bool, error) {
+	var exists bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM assertions
+			WHERE timeline_record_id = $1 AND status = 'active'
+		)`, source.RecordID.String()).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("belief postgres has-active-by-source: %w", err)
+	}
+	return exists, nil
+}
+
 // --- inspection (test-only; not part of belief.Store) ---
 
 // AssertionCount returns the number of assertion rows (for the contract suite).

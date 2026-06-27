@@ -90,6 +90,18 @@ func (s *Store) Has(ctx context.Context, causalLinkID uuid.UUID) (bool, error) {
 	return exists, nil
 }
 
+// IsTarget implements causal.Store: whether any link targets this anchor.
+func (s *Store) IsTarget(ctx context.Context, anchor memory.Anchor) (bool, error) {
+	var exists bool
+	err := s.pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM causal_links WHERE target_record_id = $1)`,
+		anchor.RecordID.String()).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("causal postgres is-target: %w", err)
+	}
+	return exists, nil
+}
+
 // Chain implements causal.Store: a bounded, cycle-safe backward walk (Target <-
 // Source). It mirrors the mem adapter's BFS — one query per frontier anchor, earliest
 // target first — so the shared contract suite holds identically. MaxDepth and Limit

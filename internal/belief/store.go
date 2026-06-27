@@ -163,4 +163,9 @@ type Store interface {
 	// AsKnownAt replays revisions with decision_time <= k — bi-temporal as-known-at
 	// decision-time K, reconstructed from the content snapshots (§7.3). (P4-15)
 	AsKnownAt(ctx context.Context, participantID uuid.UUID, subject string, k time.Time) ([]Revision, error)
+
+	// HasActiveBySource reports whether any ACTIVE assertion was extracted from the given
+	// source record. Such a record is evidence for a live belief and is never
+	// tombstone-eligible (§5.4/§13 M4): belief_state_resolution Resolves its anchor.
+	HasActiveBySource(ctx context.Context, source memory.Anchor) (bool, error)
 }

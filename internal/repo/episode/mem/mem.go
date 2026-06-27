@@ -4,6 +4,7 @@ package mem
 import (
 	"context"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -117,6 +118,61 @@ func (s *Store) Get(ctx context.Context, episodeID uuid.UUID) (*episode.Episode,
 }
 
 // CloseIdle implements episode.Store.
+// MoveBoundary implements episode.Store: a pure in-place update of the span (no ledger
+// mutation, no projection backfill — membership is derived).
+func (s *Store) MoveBoundary(ctx context.Context, episodeID uuid.UUID, b episode.Boundary, at time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.rows[episodeID]
+	if !ok {
+		return fmt.Errorf("episode mem: %s not found", episodeID)
+	}
+	e.StartTime = b.StartTime
+	e.EndTime = b.EndTime
+	e.StartRecordID = b.StartRecordID
+	e.EndRecordID = b.EndRecordID
+	e.UpdatedAt = at.UTC()
+	s.rows[episodeID] = e
+	return nil
+}
+
+// ListConsolidatable implements episode.Store.
+func (s *Store) ListConsolidatable(ctx context.Context, idleBefore time.Time, limit int) ([]episode.Episode, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		return nil, nil
+	}
+	s.mu.RLock()
+	var out []episode.Episode
+	for _, e := range s.rows {
+		switch e.Status {
+		case episode.StatusClosed:
+			out = append(out, e)
+		case episode.StatusOpen:
+			if e.LastActivity.Before(idleBefore) {
+				out = append(out, e)
+			}
+		}
+	}
+	s.mu.RUnlock()
+
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].UpdatedAt.Equal(out[j].UpdatedAt) {
+			return out[i].UpdatedAt.After(out[j].UpdatedAt)
+		}
+		return out[i].EpisodeID.String() < out[j].EpisodeID.String()
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 func (s *Store) CloseIdle(ctx context.Context, before time.Time) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err

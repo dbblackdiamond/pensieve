@@ -23,9 +23,10 @@ import (
 type JobType string
 
 const (
-	JobExtract  JobType = "extract"  // enrichd: entity/claim/relation extraction (Phase 3)
-	JobCausal   JobType = "causal"   // causald: deferred/out-of-order back-reference + continuation work (Phase 4)
-	JobRevision JobType = "revision" // beliefd: claim promotion + supersession (Phase 4)
+	JobExtract     JobType = "extract"     // enrichd: entity/claim/relation extraction (Phase 3)
+	JobCausal      JobType = "causal"      // causald: deferred/out-of-order back-reference + continuation work (Phase 4)
+	JobRevision    JobType = "revision"    // beliefd: claim promotion + supersession (Phase 4)
+	JobConsolidate JobType = "consolidate" // consolidated: episode summarization (Phase 5); backs the consolidation outbox FK
 )
 
 // JobStatus is the lifecycle of an enrichment_jobs row.
@@ -112,6 +113,11 @@ const (
 	EventCausalLinkCreated GraphSyncEventType = "causal_link_created" // causald
 	EventSupersedes        GraphSyncEventType = "supersedes"          // beliefd
 	EventRevises           GraphSyncEventType = "revises"             // beliefd
+	// EventConsolidatedMemoryCreated projects a ConsolidatedMemory node + its
+	// belongs_to_episode / expands_on edges (consolidated, Phase 5 §5.6). Like the
+	// other Phase-4 events its payload is self-sufficient: graphd writes the graph
+	// straight from it without resolving anything.
+	EventConsolidatedMemoryCreated GraphSyncEventType = "consolidated_memory_created"
 )
 
 // GraphSyncEvent is one outbox row (graph_sync_events). enrichd emits it in the

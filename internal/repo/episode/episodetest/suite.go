@@ -23,6 +23,88 @@ func RunSuite(t *testing.T, newStore func(t *testing.T) episode.Store) {
 	t.Run("OpenEpisode", func(t *testing.T) { testOpenEpisode(t, newStore(t)) })
 	t.Run("MemberHalfOpenAndScoping", func(t *testing.T) { testMember(t, newStore(t)) })
 	t.Run("CloseIdle", func(t *testing.T) { testCloseIdle(t, newStore(t)) })
+	t.Run("MoveBoundary", func(t *testing.T) { testMoveBoundary(t, newStore(t)) })
+	t.Run("ListConsolidatable", func(t *testing.T) { testListConsolidatable(t, newStore(t)) })
+}
+
+// testMoveBoundary checks a boundary MOVE updates start AND end (which Update does not)
+// and is reflected by the membership predicate, with no other rows touched.
+func testMoveBoundary(t *testing.T, s episode.Store) {
+	ctx := context.Background()
+	p, c := uuid.New(), uuid.New()
+	e := openEpisode(p, c, base)
+	e.Status = episode.StatusClosed
+	e.EndTime = base.Add(10 * time.Minute)
+	mustCreate(t, s, e)
+
+	newStart := base.Add(2 * time.Minute)
+	newEnd := base.Add(6 * time.Minute)
+	srid, erid := uuid.New(), uuid.New()
+	if err := s.MoveBoundary(ctx, e.EpisodeID, episode.Boundary{
+		StartTime: newStart, EndTime: newEnd, StartRecordID: &srid, EndRecordID: &erid,
+	}, base.Add(time.Hour)); err != nil {
+		t.Fatalf("move boundary: %v", err)
+	}
+	got, ok, err := s.Get(ctx, e.EpisodeID)
+	if err != nil || !ok {
+		t.Fatalf("get: ok=%v err=%v", ok, err)
+	}
+	if !got.StartTime.Equal(newStart) || !got.EndTime.Equal(newEnd) {
+		t.Fatalf("boundary not moved: start=%v end=%v", got.StartTime, got.EndTime)
+	}
+	if got.StartRecordID == nil || *got.StartRecordID != srid {
+		t.Fatalf("start_record_id not moved: %v (Update does NOT persist start_*)", got.StartRecordID)
+	}
+	// Membership now reflects the moved span: a ts inside the old-but-not-new region is out.
+	if _, in, _ := s.Member(ctx, p, c, base.Add(1*time.Minute)); in {
+		t.Fatal("ts before new start still a member")
+	}
+	if _, in, _ := s.Member(ctx, p, c, base.Add(4*time.Minute)); !in {
+		t.Fatal("ts inside new span not a member")
+	}
+
+	// Move of a missing episode fails.
+	if err := s.MoveBoundary(ctx, uuid.New(), episode.Boundary{StartTime: base, EndTime: newEnd}, base); err == nil {
+		t.Fatal("move of missing episode succeeded, want error")
+	}
+}
+
+// testListConsolidatable checks the poller's candidate set: every closed episode plus open
+// episodes idle past the watermark; a fresh open episode is excluded.
+func testListConsolidatable(t *testing.T, s episode.Store) {
+	ctx := context.Background()
+	p := uuid.New()
+
+	closed := openEpisode(p, uuid.New(), base)
+	closed.Status = episode.StatusClosed
+	closed.EndTime = base.Add(time.Minute)
+	mustCreate(t, s, closed)
+
+	idleOpen := openEpisode(p, uuid.New(), base)
+	idleOpen.LastActivity = base // old
+	mustCreate(t, s, idleOpen)
+
+	freshOpen := openEpisode(p, uuid.New(), base)
+	freshOpen.LastActivity = base.Add(time.Hour) // recent
+	mustCreate(t, s, freshOpen)
+
+	got, err := s.ListConsolidatable(ctx, base.Add(30*time.Minute), 10)
+	if err != nil {
+		t.Fatalf("list consolidatable: %v", err)
+	}
+	ids := map[uuid.UUID]bool{}
+	for _, e := range got {
+		ids[e.EpisodeID] = true
+	}
+	if !ids[closed.EpisodeID] {
+		t.Fatal("closed episode not listed")
+	}
+	if !ids[idleOpen.EpisodeID] {
+		t.Fatal("idle open episode not listed")
+	}
+	if ids[freshOpen.EpisodeID] {
+		t.Fatal("fresh open episode wrongly listed (still accumulating)")
+	}
 }
 
 func openEpisode(p, c uuid.UUID, start time.Time) *episode.Episode {

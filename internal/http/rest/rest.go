@@ -10,18 +10,28 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/dbblackdiamond/pensieve/internal/memory"
 	"github.com/dbblackdiamond/pensieve/internal/memoryapi"
+	"github.com/dbblackdiamond/pensieve/internal/retrieval"
 	"github.com/dbblackdiamond/pensieve/pkg/logging"
 )
 
 const shutdownTimeout = 5 * time.Second
 
 // Server wraps an http.Server exposing health endpoints (and, when configured, the
-// JSON memory API) with graceful shutdown.
+// JSON memory + retrieval APIs) with graceful shutdown.
 type Server struct {
-	addr   string
-	srv    *http.Server
-	memory *memoryapi.Service
+	addr      string
+	srv       *http.Server
+	memory    *memoryapi.Service
+	retriever *retrieval.Retriever
+	reinforce reinforcer
+	now       func() int64
+}
+
+// reinforcer is the retrieval-reinforcement write surface (a subset of meta.Store).
+type reinforcer interface {
+	BumpReinforcement(ctx context.Context, anchors []memory.Anchor, signal string, atMicros, windowMicros int64) error
 }
 
 // Option configures the REST server.
@@ -31,6 +41,16 @@ type Option func(*Server)
 // it the server serves only health probes.
 func WithMemory(svc *memoryapi.Service) Option {
 	return func(s *Server) { s.memory = svc }
+}
+
+// WithRetrieval registers the JSON retrieval primitive API (/v1/retrieve/{strategy}).
+func WithRetrieval(r *retrieval.Retriever) Option {
+	return func(s *Server) { s.retriever = r }
+}
+
+// WithReinforcement registers the JSON reinforcement write API (/v1/reinforcement).
+func WithReinforcement(store reinforcer, now func() int64) Option {
+	return func(s *Server) { s.reinforce, s.now = store, now }
 }
 
 // New builds a REST server bound to addr with /healthz and /readyz registered,
@@ -45,6 +65,9 @@ func New(addr string, opts ...Option) *Server {
 	mux.HandleFunc("/readyz", health)
 	if s.memory != nil {
 		s.registerMemory(mux)
+	}
+	if s.retriever != nil || s.reinforce != nil {
+		s.registerRetrieval(mux)
 	}
 	s.srv = &http.Server{
 		Addr:              addr,

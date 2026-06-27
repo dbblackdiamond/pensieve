@@ -69,3 +69,173 @@ service Memory {
   rpc Window(WindowRequest) returns (RecordsResponse);
   rpc Latest(LatestRequest) returns (RecordsResponse);
 }
+
+// ============================================================================
+// Phase 5 — the retrieval-primitive API (design §17.7–§17.9). Each strategy is a
+// discrete, bounded + cursored endpoint returning normalized timeline-anchored
+// evidence with TYPED field absence on the wire (a null that doesn't say WHY is a
+// contract violation). An external Query Orchestrator composes these; Pensieve owns
+// no planning/iteration loop.
+// ============================================================================
+
+// FieldAbsence types WHY a projected field has no value (contract §5.2 + §13/M4): a
+// reader never guesses. FIELD_PRESENT means the value field is meaningful.
+enum FieldAbsence {
+  FIELD_PRESENT = 0;
+  FIELD_ABSENT_NOT_APPLICABLE = 1; // not part of this strategy
+  FIELD_ABSENT_PENDING = 2;        // projection not yet computed (async tail)
+  FIELD_ABSENT_TOMBSTONED = 3;     // backing record retention-tiered out
+}
+
+// ProjectionFreshness reports how current each async projection is (§6.1).
+message ProjectionFreshness {
+  string vector = 1;
+  string episode = 2;
+  string extraction = 3;
+  string graph_sync = 4;
+  string causal = 5;
+  string belief = 6;
+  string consolidation = 7; // episode-level
+  int64 lag_micros = 8;
+}
+
+// Evidence is one normalized, timeline-anchored retrieval result (§17.8). Each
+// projected field carries a value AND an absence enum so the four-state distinction
+// the Go FieldState carries survives on the wire.
+message Evidence {
+  Anchor anchor = 1;
+  string source = 2;
+  string record_type = 3;
+  string snippet = 4;
+  float semantic_score = 5;
+  FieldAbsence semantic_score_absence = 6;
+  string episode_id = 7;
+  FieldAbsence episode_id_absence = 8;
+  string causal_role = 9;
+  FieldAbsence causal_role_absence = 10;
+  string belief_status = 11;
+  FieldAbsence belief_status_absence = 12;
+  repeated string graph_relations = 13;
+  FieldAbsence graph_relations_absence = 14;
+  string resolve_kind = 15; // found | tombstoned
+  ProjectionFreshness freshness = 16;
+}
+
+// EvidencePage is a bounded page; next_cursor is empty when the set is exhausted.
+message EvidencePage {
+  repeated Evidence evidence = 1;
+  string next_cursor = 2;
+}
+
+message TimelineWindowRequest {
+  string participant_id = 1;
+  google.protobuf.Timestamp from = 2;
+  google.protobuf.Timestamp to = 3;
+  int32 limit = 4;
+  string cursor = 5;
+}
+
+message ConversationReplayRequest {
+  string participant_id = 1;
+  string conversation_id = 2;
+  google.protobuf.Timestamp from = 3;
+  google.protobuf.Timestamp to = 4;
+  int32 limit = 5;
+  string cursor = 6;
+}
+
+message EpisodeReplayRequest {
+  string episode_id = 1;
+  int32 limit = 2;
+  string cursor = 3;
+}
+
+message RangeAroundRequest {
+  Anchor anchor = 1;
+  int32 before = 2;
+  int32 after = 3;
+}
+
+message SemanticRequest {
+  string participant_id = 1;
+  string query = 2;
+  int32 k = 3;
+  int32 limit = 4;  // used by semantic_to_episode_replay's bounded output
+  string cursor = 5; // used by semantic_to_episode_replay
+}
+
+message CausalChainRequest {
+  Anchor seed = 1;
+  int32 max_depth = 2; // MANDATORY: the unbounded call is not expressible
+  double min_confidence = 3;
+  int32 limit = 4;
+  string cursor = 5;
+}
+
+message GraphToTimelineRequest {
+  string seed_key = 1;
+  string edge_type = 2;
+  int32 limit = 3;
+  string cursor = 4;
+}
+
+message BeliefStateRequest {
+  string participant_id = 1;
+  string subject = 2;
+  string mode = 3; // current | as_of_valid | as_known_at
+  google.protobuf.Timestamp at = 4;
+  int32 limit = 5;
+}
+
+message TimelineDiffRequest {
+  string participant_id = 1;
+  string subject = 2; // optional
+  google.protobuf.Timestamp from = 3;
+  google.protobuf.Timestamp to = 4;
+  int32 limit = 5;
+  string cursor = 6;
+}
+
+message EvolutionRequest {
+  string participant_id = 1;
+  string query = 2;
+  string subject = 3; // optional
+  int32 k = 4;
+}
+
+// Retrieval exposes each §17.7 strategy as a discrete bounded + cursored endpoint.
+//
+// Participant isolation: the SCAN strategies (timeline_window, conversation_replay,
+// semantic_*, belief_state, timeline_diff, evolution) carry participant_id and are
+// participant-scoped. The POINTER strategies (episode_replay, range_around, causal_chain,
+// graph_to_timeline) take an unguessable capability token (an Anchor / episode_id / node
+// key the caller obtained through a participant-scoped path), so they are capability-scoped.
+// TODO(phase-5-followup): add explicit participant_id + verification to the pointer requests
+// for defense-in-depth.
+service Retrieval {
+  rpc RetrieveTimelineWindow(TimelineWindowRequest) returns (EvidencePage);
+  rpc RetrieveConversationReplay(ConversationReplayRequest) returns (EvidencePage);
+  rpc RetrieveEpisodeReplay(EpisodeReplayRequest) returns (EvidencePage);
+  rpc RetrieveRangeAround(RangeAroundRequest) returns (EvidencePage);
+  rpc RetrieveSemanticToTimeline(SemanticRequest) returns (EvidencePage);
+  rpc RetrieveSemanticToEpisode(SemanticRequest) returns (EvidencePage);
+  rpc RetrieveCausalChain(CausalChainRequest) returns (EvidencePage);
+  rpc RetrieveGraphToTimeline(GraphToTimelineRequest) returns (EvidencePage);
+  rpc RetrieveBeliefState(BeliefStateRequest) returns (EvidencePage);
+  rpc RetrieveTimelineDiff(TimelineDiffRequest) returns (EvidencePage);
+  rpc RetrieveEvolution(EvolutionRequest) returns (EvidencePage);
+}
+
+message ReinforceRequest {
+  repeated Anchor anchors = 1;
+  string signal = 2; // retrieved | included_in_context | cited_in_answer | ...
+  int64 at_micros = 3; // 0 = server now
+}
+
+message ReinforceResponse {}
+
+// Reinforcement is the §17.9 write API: the orchestrator reports which records it used,
+// dedup-windowed so a retried batch does not inflate salience.
+service Reinforcement {
+  rpc Reinforce(ReinforceRequest) returns (ReinforceResponse);
+}

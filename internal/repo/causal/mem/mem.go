@@ -77,6 +77,21 @@ func (s *Store) WriteLinks(ctx context.Context, anchor memory.Anchor, links []ca
 	return s.meta.SetStageStatus(ctx, anchor, meta.StageCausal, meta.StatusDone, "")
 }
 
+// IsTarget implements causal.Store: whether any link targets this anchor.
+func (s *Store) IsTarget(ctx context.Context, anchor memory.Anchor) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.links {
+		if l.Target.RecordID == anchor.RecordID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // Has implements causal.Store: whether a link with this deterministic id exists.
 func (s *Store) Has(ctx context.Context, causalLinkID uuid.UUID) (bool, error) {
 	if err := ctx.Err(); err != nil {

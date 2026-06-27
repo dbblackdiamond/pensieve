@@ -160,6 +160,22 @@ func (s *Store) AsKnownAt(ctx context.Context, participantID uuid.UUID, subject 
 	return out, nil
 }
 
+// HasActiveBySource implements belief.Store: whether any active assertion was extracted
+// from the given source record.
+func (s *Store) HasActiveBySource(ctx context.Context, source memory.Anchor) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, a := range s.assertions {
+		if a.Status == belief.StatusActive && a.Source.RecordID == source.RecordID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *Store) filter(ctx context.Context, match func(belief.Assertion) bool) ([]belief.Assertion, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

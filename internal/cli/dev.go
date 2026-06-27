@@ -19,6 +19,8 @@ import (
 	"github.com/dbblackdiamond/pensieve/internal/causald"
 	causalllm "github.com/dbblackdiamond/pensieve/internal/causald/detector/llm"
 	causalrules "github.com/dbblackdiamond/pensieve/internal/causald/detector/rules"
+	"github.com/dbblackdiamond/pensieve/internal/consolidated"
+	consolidatestub "github.com/dbblackdiamond/pensieve/internal/consolidated/summarizer/stub"
 	"github.com/dbblackdiamond/pensieve/internal/embedd"
 	"github.com/dbblackdiamond/pensieve/internal/embedd/embedder/embeddingsvc"
 	"github.com/dbblackdiamond/pensieve/internal/embedd/embedder/stub"
@@ -35,6 +37,7 @@ import (
 	"github.com/dbblackdiamond/pensieve/internal/queue/memq"
 	beliefpg "github.com/dbblackdiamond/pensieve/internal/repo/belief/postgres"
 	causalpg "github.com/dbblackdiamond/pensieve/internal/repo/causal/postgres"
+	conpg "github.com/dbblackdiamond/pensieve/internal/repo/consolidated/postgres"
 	enpg "github.com/dbblackdiamond/pensieve/internal/repo/enrichment/postgres"
 	episodepg "github.com/dbblackdiamond/pensieve/internal/repo/episode/postgres"
 	graphmem "github.com/dbblackdiamond/pensieve/internal/repo/graph/mem"
@@ -43,6 +46,7 @@ import (
 	metapg "github.com/dbblackdiamond/pensieve/internal/repo/meta/postgres"
 	"github.com/dbblackdiamond/pensieve/internal/repo/semantic/pgvector"
 	"github.com/dbblackdiamond/pensieve/internal/repo/timeline/timescaledb"
+	"github.com/dbblackdiamond/pensieve/internal/retrieval"
 	"github.com/dbblackdiamond/pensieve/pkg/logging"
 )
 
@@ -85,6 +89,7 @@ func runDev() error {
 	// graphd through the Postgres reader), so producers and consumer share one stream.
 	causalStore := causalpg.New(pool)
 	beliefStore := beliefpg.New(pool)
+	consStore := conpg.New(pool)
 	outboxReader := gspg.New(pool)
 	graphStore, graphClose, err := newGraphStore(ctx, cfg)
 	if err != nil {
@@ -132,7 +137,24 @@ func runDev() error {
 	})
 	graphs := graphd.New(graphd.Config{Outbox: outboxReader, Graph: graphStore, Proc: procStore})
 
-	return serve(cfg, svc, procStore, episodes, embeds, enrichers, causals, beliefs, graphs)
+	// Phase 5: consolidation daemon + retrieval-primitive API (see local.go for the rationale).
+	// The summarizer is the deterministic stub; an LLM summarizer is a dev drop-in behind the
+	// same port (carried forward alongside the other LLM backends).
+	consolidator := consolidated.New(consolidated.Config{
+		Episodes: episodeStore, Timeline: ledger, Store: consStore,
+		Summarizer: consolidatestub.New(),
+		// Cross-process per-episode lease (multi-replica dev): Postgres pg_try_advisory_lock.
+		Lease:     conpg.NewAdvisoryLease(pool),
+		Watermark: cfg.EpisodeIdleTimeout,
+	})
+	retriever := retrieval.New(retrieval.Config{
+		Embedder: embedder, Semantic: semanticStore, Timeline: ledger, Episodes: episodeStore,
+		Proc: procStore, Causal: causalStore, Belief: beliefStore, Graph: graphStore,
+		EpisodeByID: episodeStore, Consolidated: consStore,
+	})
+	api := retrievalAPI{Retriever: retriever, Reinforce: procStore}
+
+	return serve(cfg, svc, api, procStore, episodes, embeds, enrichers, causals, beliefs, graphs, consolidator)
 }
 
 // newGraphStore selects the graph projection backend: the Neo4j adapter (multi-hop,

@@ -12,8 +12,16 @@ import (
 	restsrv "github.com/dbblackdiamond/pensieve/internal/http/rest"
 	"github.com/dbblackdiamond/pensieve/internal/memoryapi"
 	"github.com/dbblackdiamond/pensieve/internal/meta"
+	"github.com/dbblackdiamond/pensieve/internal/retrieval"
 	"github.com/dbblackdiamond/pensieve/pkg/logging"
 )
+
+// retrievalAPI bundles the Phase-5 retrieval-primitive + reinforcement surfaces so serve
+// can register them on both the gRPC and REST servers. Either field may be nil.
+type retrievalAPI struct {
+	Retriever *retrieval.Retriever
+	Reinforce grpcsrv.Reinforcer
+}
 
 // runnable is the small interface both the gRPC and REST servers satisfy.
 type runnable interface {
@@ -42,15 +50,25 @@ type daemon interface {
 // arrives or any of them fails. If lag is non-nil, it also runs a periodic
 // enrichment-lag reporter. The first error cancels the others and is returned
 // after all have stopped.
-func serve(cfg *Config, memorySvc *memoryapi.Service, lag lagSource, daemons ...daemon) error {
+func serve(cfg *Config, memorySvc *memoryapi.Service, api retrievalAPI, lag lagSource, daemons ...daemon) error {
 	log := logging.Logger()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	grpcOpts := []grpcsrv.Option{grpcsrv.WithMemory(memorySvc)}
+	restOpts := []restsrv.Option{restsrv.WithMemory(memorySvc)}
+	if api.Retriever != nil {
+		grpcOpts = append(grpcOpts, grpcsrv.WithRetrieval(api.Retriever))
+		restOpts = append(restOpts, restsrv.WithRetrieval(api.Retriever))
+	}
+	if api.Reinforce != nil {
+		grpcOpts = append(grpcOpts, grpcsrv.WithReinforcement(api.Reinforce, nil))
+		restOpts = append(restOpts, restsrv.WithReinforcement(api.Reinforce, nil))
+	}
 	servers := []runnable{
-		grpcsrv.New(cfg.GRPCAddr, grpcsrv.WithMemory(memorySvc)),
-		restsrv.New(cfg.HTTPAddr, restsrv.WithMemory(memorySvc)),
+		grpcsrv.New(cfg.GRPCAddr, grpcOpts...),
+		restsrv.New(cfg.HTTPAddr, restOpts...),
 	}
 
 	var wg sync.WaitGroup

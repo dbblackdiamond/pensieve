@@ -24,6 +24,95 @@ func RunSuite(t *testing.T, newStore func(t *testing.T) meta.Store) {
 	t.Run("ListPendingReadyExcludesBlockedAndStarvation", func(t *testing.T) { testListPendingReady(t, newStore(t)) })
 	t.Run("EpisodeStageIsIndependent", func(t *testing.T) { testEpisodeStage(t, newStore(t)) })
 	t.Run("EnrichmentStagesDefaultPendingAndIndependent", func(t *testing.T) { testEnrichmentStages(t, newStore(t)) })
+	t.Run("ReinforcementDedupWindow", func(t *testing.T) { testReinforcement(t, newStore(t)) })
+	t.Run("PromotionBudgetAndPriority", func(t *testing.T) { testPromotion(t, newStore(t)) })
+}
+
+// testReinforcement is the §13/M6 regression: a (anchor, signal) bumped within the dedup
+// window is NOT re-counted, so a retried evidence batch cannot inflate the count.
+func testReinforcement(t *testing.T, s meta.Store) {
+	ctx := context.Background()
+	a := anchorAt(0)
+	mustInit(t, s, a)
+	const window = int64(3_600_000_000) // 1h in micros
+
+	at := base.UnixMicro()
+	// First bump counts.
+	if err := s.BumpReinforcement(ctx, []memory.Anchor{a}, "cited_in_answer", at, window); err != nil {
+		t.Fatalf("bump 1: %v", err)
+	}
+	// A retry of the SAME (anchor, signal) within the window does NOT re-count.
+	if err := s.BumpReinforcement(ctx, []memory.Anchor{a}, "cited_in_answer", at+1000, window); err != nil {
+		t.Fatalf("bump 2: %v", err)
+	}
+	if c := mustGet(t, s, []memory.Anchor{a})[a].ReinforcementCount; c != 1 {
+		t.Fatalf("count = %d after a retry within window, want 1 (dedup)", c)
+	}
+	// A DIFFERENT signal counts independently.
+	if err := s.BumpReinforcement(ctx, []memory.Anchor{a}, "used_for_causal_chain", at+2000, window); err != nil {
+		t.Fatalf("bump diff signal: %v", err)
+	}
+	// The SAME signal OUTSIDE the window counts again.
+	if err := s.BumpReinforcement(ctx, []memory.Anchor{a}, "cited_in_answer", at+window+1, window); err != nil {
+		t.Fatalf("bump outside window: %v", err)
+	}
+	if c := mustGet(t, s, []memory.Anchor{a})[a].ReinforcementCount; c != 3 {
+		t.Fatalf("count = %d, want 3 (1 + diff signal + outside-window)", c)
+	}
+
+	// An anchor with NO processing_state row must NOT consume the dedup window: a bump before
+	// InitProcessing is a no-op, and a real bump after init still counts (mem/postgres parity).
+	ghost := anchorAt(99)
+	if err := s.BumpReinforcement(ctx, []memory.Anchor{ghost}, "retrieved", at, window); err != nil {
+		t.Fatalf("bump ghost: %v", err)
+	}
+	mustInit(t, s, ghost)
+	if err := s.BumpReinforcement(ctx, []memory.Anchor{ghost}, "retrieved", at+10, window); err != nil {
+		t.Fatalf("bump ghost after init: %v", err)
+	}
+	if c := mustGet(t, s, []memory.Anchor{ghost})[ghost].ReinforcementCount; c != 1 {
+		t.Fatalf("ghost count = %d, want 1 (pre-init bump must not consume the window)", c)
+	}
+}
+
+// testPromotion checks ListReinforced honors the threshold + limit (the per-cycle budget)
+// and SetPriority flips a record out of the normal-priority candidate set.
+func testPromotion(t *testing.T, s meta.Store) {
+	ctx := context.Background()
+	const window = int64(3_600_000_000)
+	anchors := make([]memory.Anchor, 4)
+	for i := range anchors {
+		anchors[i] = anchorAt(i)
+		mustInit(t, s, anchors[i])
+		// Bump each i+1 times, each a distinct signal so all count (no dedup collisions).
+		for j := 0; j <= i; j++ {
+			at := base.UnixMicro() + int64(j)*(window+1)
+			if err := s.BumpReinforcement(ctx, []memory.Anchor{anchors[i]}, "retrieved", at, window); err != nil {
+				t.Fatalf("bump: %v", err)
+			}
+		}
+	}
+	// Threshold 2 → anchors[1..3] qualify (counts 2,3,4); budget 2 caps to the top 2.
+	got, err := s.ListReinforced(ctx, 2, 2)
+	if err != nil {
+		t.Fatalf("list reinforced: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("list reinforced = %d, want 2 (budget cap)", len(got))
+	}
+	if got[0] != anchors[3] || got[1] != anchors[2] {
+		t.Fatalf("not most-reinforced first: %v", got)
+	}
+	// Promote the top one; it leaves the normal-priority candidate set.
+	if err := s.SetPriority(ctx, anchors[3], meta.PriorityUrgent); err != nil {
+		t.Fatalf("set priority: %v", err)
+	}
+	got, _ = s.ListReinforced(ctx, 2, 10)
+	for _, a := range got {
+		if a == anchors[3] {
+			t.Fatal("promoted record still in the normal-priority candidate set")
+		}
+	}
 }
 
 // testEnrichmentStages verifies the Phase-3 extraction + graph_sync stages init to

@@ -19,6 +19,13 @@ const (
 	RecordTypeAssertionCreated RecordType = "assertion_created"
 	RecordTypeAssertionRevised RecordType = "assertion_revised"
 	RecordTypeCausalLink       RecordType = "causal_link_created"
+	// RecordTypeConsolidatedMemory marks an episode_summary's companion
+	// consolidated_memory_created ledger record (design §5.1). Phase 5.
+	RecordTypeConsolidatedMemory RecordType = "consolidated_memory_created"
+	// RecordTypeEpisodeReassigned is the append-only audit record a retrospective
+	// boundary move appends for a synthetic record whose episode membership changed
+	// (spec §5.5). The ledger is never mutated; read-time derivation consults these.
+	RecordTypeEpisodeReassigned RecordType = "episode_reassigned"
 )
 
 // TimelineRecord is one append-only entry in the timeline ledger (design §7.3).

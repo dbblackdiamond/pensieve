@@ -12,6 +12,8 @@ import (
 	extractstub "github.com/dbblackdiamond/pensieve/internal/enrichd/extractor/stub"
 	"github.com/dbblackdiamond/pensieve/internal/episoded"
 	"github.com/dbblackdiamond/pensieve/internal/episoded/detector/rules"
+	"github.com/dbblackdiamond/pensieve/internal/consolidated"
+	consolidatestub "github.com/dbblackdiamond/pensieve/internal/consolidated/summarizer/stub"
 	"github.com/dbblackdiamond/pensieve/internal/graphd"
 	"github.com/dbblackdiamond/pensieve/internal/graphsync"
 	"github.com/dbblackdiamond/pensieve/internal/ingestd"
@@ -19,12 +21,14 @@ import (
 	"github.com/dbblackdiamond/pensieve/internal/queue/memq"
 	beliefmem "github.com/dbblackdiamond/pensieve/internal/repo/belief/mem"
 	causalmem "github.com/dbblackdiamond/pensieve/internal/repo/causal/mem"
+	conmem "github.com/dbblackdiamond/pensieve/internal/repo/consolidated/mem"
 	enmem "github.com/dbblackdiamond/pensieve/internal/repo/enrichment/mem"
 	epmem "github.com/dbblackdiamond/pensieve/internal/repo/episode/mem"
 	graphmem "github.com/dbblackdiamond/pensieve/internal/repo/graph/mem"
 	memmeta "github.com/dbblackdiamond/pensieve/internal/repo/meta/mem"
 	memsem "github.com/dbblackdiamond/pensieve/internal/repo/semantic/mem"
 	memledger "github.com/dbblackdiamond/pensieve/internal/repo/timeline/mem"
+	"github.com/dbblackdiamond/pensieve/internal/retrieval"
 	"github.com/dbblackdiamond/pensieve/pkg/logging"
 )
 
@@ -56,6 +60,8 @@ func runLocal() error {
 	beliefStore := beliefmem.New(procStore)
 	beliefStore.SetOutbox(outbox)
 	graphStore := graphmem.New()
+	consStore := conmem.New()
+	consStore.SetOutbox(outbox)
 	q := memq.New()
 	embedder := stub.New(cfg.EmbeddingDim)
 
@@ -86,5 +92,20 @@ func runLocal() error {
 	})
 	graphs := graphd.New(graphd.Config{Outbox: outbox, Graph: graphStore, Proc: procStore, PollInterval: localTick})
 
-	return serve(cfg, svc, procStore, episodes, embeds, enrichers, causals, beliefs, graphs)
+	// Phase 5: the consolidation daemon (episode-lease summarizer) + the retrieval-primitive
+	// API. The retriever composes every read path (timeline/semantic/causal/belief/graph/
+	// consolidated) the external orchestrator calls; reinforcement bumps salience.
+	consolidator := consolidated.New(consolidated.Config{
+		Episodes: episodeStore, Timeline: ledger, Store: consStore,
+		Summarizer: consolidatestub.New(), Lease: consolidated.NewMemLease(),
+		Watermark: cfg.EpisodeIdleTimeout, Poll: localTick,
+	})
+	retriever := retrieval.New(retrieval.Config{
+		Embedder: embedder, Semantic: semanticStore, Timeline: ledger, Episodes: episodeStore,
+		Proc: procStore, Causal: causalStore, Belief: beliefStore, Graph: graphStore,
+		EpisodeByID: episodeStore, Consolidated: consStore,
+	})
+	api := retrievalAPI{Retriever: retriever, Reinforce: procStore}
+
+	return serve(cfg, svc, api, procStore, episodes, embeds, enrichers, causals, beliefs, graphs, consolidator)
 }

@@ -113,6 +113,54 @@ func (s *Store) CloseIdle(ctx context.Context, before time.Time) (int, error) {
 	return int(tag.RowsAffected()), nil
 }
 
+// MoveBoundary implements episode.Store: a pure episodes UPDATE of the span (start/end +
+// record ids), plus the correction audit columns. No ledger mutation, no projection
+// backfill — raw-turn membership is derived (contract §3.5).
+func (s *Store) MoveBoundary(ctx context.Context, episodeID uuid.UUID, b episode.Boundary, at time.Time) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE episodes SET
+			start_time = $2, end_time = $3, start_record_id = $4::uuid, end_record_id = $5::uuid,
+			corrected_at = $6, correction_count = correction_count + 1, updated_at = $6
+		WHERE episode_id = $1::uuid`,
+		episodeID.String(), b.StartTime, b.EndTime, uuidPtr(b.StartRecordID), uuidPtr(b.EndRecordID), at.UTC())
+	if err != nil {
+		return fmt.Errorf("episode postgres move boundary: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("episode postgres move boundary: %s not found", episodeID)
+	}
+	return nil
+}
+
+// ListConsolidatable implements episode.Store: closed episodes plus open episodes idle
+// before idleBefore, most-recently-updated first.
+func (s *Store) ListConsolidatable(ctx context.Context, idleBefore time.Time, limit int) ([]episode.Episode, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+selectCols+`
+		FROM episodes
+		WHERE status = 'closed' OR (status = 'open' AND last_activity < $1)
+		ORDER BY updated_at DESC, episode_id
+		LIMIT $2`, idleBefore, limit)
+	if err != nil {
+		return nil, fmt.Errorf("episode postgres list consolidatable: %w", err)
+	}
+	defer rows.Close()
+	var out []episode.Episode
+	for rows.Next() {
+		e, ok, err := scanOne(rows)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, *e)
+		}
+	}
+	return out, rows.Err()
+}
+
 func scanOne(row pgx.Row) (*episode.Episode, bool, error) {
 	var (
 		e                 episode.Episode

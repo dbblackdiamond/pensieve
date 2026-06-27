@@ -7,7 +7,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/dbblackdiamond/pensieve/internal/belief"
+	"github.com/dbblackdiamond/pensieve/internal/causal"
+	"github.com/dbblackdiamond/pensieve/internal/consolidated"
 	"github.com/dbblackdiamond/pensieve/internal/episode"
+	"github.com/dbblackdiamond/pensieve/internal/graph"
 	"github.com/dbblackdiamond/pensieve/internal/memory"
 	"github.com/dbblackdiamond/pensieve/internal/meta"
 	"github.com/dbblackdiamond/pensieve/internal/semantic"
@@ -30,6 +34,38 @@ type TimelineReader interface {
 	// must use it, since an episode is one conversation's discourse (contract §6.1).
 	Replay(ctx context.Context, participantID, conversationID uuid.UUID, from, to time.Time) ([]*memory.TimelineRecord, error)
 	Latest(ctx context.Context, participantID uuid.UUID, n int) ([]*memory.TimelineRecord, error)
+	// Window is the participant-scoped time window (timeline_window).
+	Window(ctx context.Context, participantID uuid.UUID, from, to time.Time) ([]*memory.TimelineRecord, error)
+	// RangeAround backs timeline_window's "records around this moment".
+	RangeAround(ctx context.Context, anchor memory.Anchor, before, after int) ([]*memory.TimelineRecord, error)
+}
+
+// CausalReader is the causal_chain_replay read surface (causal.Store.Chain).
+type CausalReader interface {
+	Chain(ctx context.Context, seed memory.Anchor, opts causal.ChainOptions) ([]causal.Link, error)
+}
+
+// BeliefReader is the belief_state_resolution read surface (the three bi-temporal modes).
+type BeliefReader interface {
+	Current(ctx context.Context, participantID uuid.UUID, subject string) ([]belief.Assertion, error)
+	AsOfValidTime(ctx context.Context, participantID uuid.UUID, subject string, t time.Time) ([]belief.Assertion, error)
+	AsKnownAt(ctx context.Context, participantID uuid.UUID, subject string, k time.Time) ([]belief.Revision, error)
+}
+
+// GraphReader is the graph_to_timeline read surface (graph.Store.GraphToTimeline).
+type GraphReader interface {
+	GraphToTimeline(ctx context.Context, q graph.Query) ([]memory.Anchor, error)
+}
+
+// EpisodeLookup resolves an episode by id (episode_replay).
+type EpisodeLookup interface {
+	Get(ctx context.Context, episodeID uuid.UUID) (*episode.Episode, bool, error)
+}
+
+// ConsolidatedReader resolves an episode's active consolidation (episode_replay active-
+// summary filter §5.1a; episode-level consolidation freshness §6.1).
+type ConsolidatedReader interface {
+	ActiveForEpisode(ctx context.Context, episodeID uuid.UUID) (consolidated.ConsolidatedMemory, bool, error)
 }
 
 // EpisodeMember resolves episode membership (the §6.1 predicate).
@@ -42,23 +78,35 @@ type Processing interface {
 	GetProcessingState(ctx context.Context, anchors []memory.Anchor) (map[memory.Anchor]meta.ProcessingState, error)
 }
 
-// Config wires the retriever's collaborators.
+// Config wires the retriever's collaborators. Phase-2 fields (Embedder/Semantic/Timeline/
+// Episodes/Proc) are required; the Phase-5 readers (Causal/Belief/Graph/EpisodeLookup/
+// Consolidated) are optional — a strategy whose reader is nil returns ErrStrategyUnavailable.
 type Config struct {
-	Embedder Embedder
-	Semantic SemanticSearcher
-	Timeline TimelineReader
-	Episodes EpisodeMember
-	Proc     Processing
-	Clock    func() time.Time
+	Embedder     Embedder
+	Semantic     SemanticSearcher
+	Timeline     TimelineReader
+	Episodes     EpisodeMember
+	Proc         Processing
+	Causal       CausalReader
+	Belief       BeliefReader
+	Graph        GraphReader
+	EpisodeByID  EpisodeLookup
+	Consolidated ConsolidatedReader
+	Clock        func() time.Time
 }
 
-// Retriever implements Pensieve's Phase-2 timeline-anchored read paths.
+// Retriever implements Pensieve's timeline-anchored read paths (Phase 2 + Phase 5).
 type Retriever struct {
 	embedder Embedder
 	sem      SemanticSearcher
 	tl       TimelineReader
 	eps      EpisodeMember
 	proc     Processing
+	causal   CausalReader
+	belief   BeliefReader
+	graph    GraphReader
+	epByID   EpisodeLookup
+	cons     ConsolidatedReader
 	clock    func() time.Time
 }
 
@@ -74,6 +122,11 @@ func New(cfg Config) *Retriever {
 		tl:       cfg.Timeline,
 		eps:      cfg.Episodes,
 		proc:     cfg.Proc,
+		causal:   cfg.Causal,
+		belief:   cfg.Belief,
+		graph:    cfg.Graph,
+		epByID:   cfg.EpisodeByID,
+		cons:     cfg.Consolidated,
 		clock:    clock,
 	}
 }
@@ -83,6 +136,9 @@ func New(cfg Config) *Retriever {
 // (design §9 / §17.7). EpisodeID is AbsentNotApplicable: episode resolution is a
 // different strategy (SemanticToEpisode).
 func (r *Retriever) SemanticToTimeline(ctx context.Context, participantID uuid.UUID, queryText string, k int) ([]Evidence, error) {
+	if r.embedder == nil || r.sem == nil {
+		return nil, ErrStrategyUnavailable
+	}
 	hits, err := r.search(ctx, participantID, queryText, k, semantic.SearchOpts{})
 	if err != nil {
 		return nil, err
@@ -105,19 +161,29 @@ func (r *Retriever) SemanticToTimeline(ctx context.Context, participantID uuid.U
 	out := make([]Evidence, 0, len(hits))
 	for _, h := range hits {
 		rr, ok := byAnchor[h.Anchor]
-		if !ok || rr.Kind != memory.ResolveFound {
-			continue // tombstoned/missing: not surfaced as timeline evidence
+		if !ok || rr.Kind == memory.ResolveMissing {
+			continue // missing (above-horizon orphan handled by the auditor): dropped
 		}
 		ps, psOK := states[h.Anchor]
-		out = append(out, Evidence{
-			Anchor:        h.Anchor,
-			Source:        "semantic_to_timeline",
-			RecordType:    rr.Record.RecordType,
-			Snippet:       snippet(rr.Record),
-			SemanticScore: memory.Present(h.Score),
-			EpisodeID:     memory.AbsentNotApplicable[uuid.UUID](),
-			Freshness:     freshnessFor(ps, psOK, h.Anchor, now),
-		})
+		causalRole, beliefStatus, graphRel := projectedAbsent()
+		ev := Evidence{
+			Anchor:         h.Anchor,
+			Source:         "semantic_to_timeline",
+			SemanticScore:  memory.Present(h.Score),
+			EpisodeID:      memory.AbsentNotApplicable[uuid.UUID](),
+			CausalRole:     causalRole,
+			BeliefStatus:   beliefStatus,
+			GraphRelations: graphRel,
+			ResolveKind:    rr.Kind,
+			Freshness:      freshnessFor(ps, psOK, h.Anchor, now),
+		}
+		if rr.Kind == memory.ResolveFound {
+			ev.RecordType = rr.Record.RecordType
+			ev.Snippet = snippet(rr.Record)
+		}
+		// Tombstoned: the semantic hit still points at a real (tiered-out) record — surfaced
+		// with an empty snippet + ResolveKind=Tombstoned, never silently dropped (§13/M4).
+		out = append(out, ev)
 	}
 	return out, nil
 }
@@ -128,6 +194,9 @@ func (r *Retriever) SemanticToTimeline(ctx context.Context, participantID uuid.U
 // (design §9 / §17.7). A hit whose record is not yet assigned to an episode (the
 // async tail) is skipped — its freshness is surfaced by SemanticToTimeline.
 func (r *Retriever) SemanticToEpisode(ctx context.Context, participantID uuid.UUID, queryText string, k int) ([]EpisodeMatch, error) {
+	if r.embedder == nil || r.sem == nil {
+		return nil, ErrStrategyUnavailable
+	}
 	hits, err := r.search(ctx, participantID, queryText, k, semantic.SearchOpts{})
 	if err != nil {
 		return nil, err
@@ -212,14 +281,19 @@ func (r *Retriever) RecentWithFreshness(ctx context.Context, participantID uuid.
 			epID = memory.AbsentPending[uuid.UUID]()
 		}
 
+		causalRole, beliefStatus, graphRel := projectedAbsent()
 		out = append(out, Evidence{
-			Anchor:        anchor,
-			Source:        "timeline_latest",
-			RecordType:    rec.RecordType,
-			Snippet:       snippet(rec),
-			SemanticScore: score,
-			EpisodeID:     epID,
-			Freshness:     fresh,
+			Anchor:         anchor,
+			Source:         "timeline_latest",
+			RecordType:     rec.RecordType,
+			Snippet:        snippet(rec),
+			SemanticScore:  score,
+			EpisodeID:      epID,
+			CausalRole:     causalRole,
+			BeliefStatus:   beliefStatus,
+			GraphRelations: graphRel,
+			ResolveKind:    memory.ResolveFound,
+			Freshness:      fresh,
 		})
 	}
 	return out, nil

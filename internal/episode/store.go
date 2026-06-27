@@ -42,6 +42,15 @@ type Episode struct {
 	UpdatedAt      time.Time
 }
 
+// Boundary is the new span a retrospective boundary MOVE sets on an episode (spec §5.5).
+// EndTime uses the +∞ sentinel (memory.MaxTime) while the episode is still open.
+type Boundary struct {
+	StartTime     time.Time
+	EndTime       time.Time
+	StartRecordID *uuid.UUID
+	EndRecordID   *uuid.UUID
+}
+
 // Store is the EpisodeStore port.
 type Store interface {
 	// Create inserts a new (typically open) episode. EpisodeID must be set.
@@ -69,4 +78,18 @@ type Store interface {
 	// This is the soft-close watermark sweep: an idle open episode becomes
 	// consolidatable and gets a bounded upper edge. Idempotent.
 	CloseIdle(ctx context.Context, before time.Time) (int, error)
+
+	// MoveBoundary applies a retrospective boundary MOVE (spec §5.5, design §8.4): a pure
+	// episodes UPDATE of start_time/end_time/start_record_id/end_record_id (+ corrected_at,
+	// correction_count++). It does NOT mutate the ledger and needs NO projection backfill —
+	// raw-turn membership is derived at read time (contract §3.5), so the move is reflected
+	// immediately. Same episode_id (a move, not a merge/split, which is out of scope, §5.5).
+	MoveBoundary(ctx context.Context, episodeID uuid.UUID, b Boundary, at time.Time) error
+
+	// ListConsolidatable returns up to limit episodes eligible for consolidation
+	// (design §5.1): every closed episode, plus every open episode idle since before
+	// idleBefore (the soft-close watermark, reused from Phase 2). Ordered by updated_at
+	// so recently-changed episodes consolidate promptly. The consolidation poller
+	// signature-checks each candidate and skips it cheaply when unchanged.
+	ListConsolidatable(ctx context.Context, idleBefore time.Time, limit int) ([]Episode, error)
 }

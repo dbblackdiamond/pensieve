@@ -23,6 +23,11 @@ const (
 	// FieldAbsentPending: the projection that would populate this field has not yet
 	// run for this record (the async tail). Distinct from a real empty value.
 	FieldAbsentPending
+	// FieldAbsentTombstoned: the field's backing record was retention-tiered out
+	// (compressed/archived/dropped — design §16.4, spec §5.4/§13 M4). The anchor and
+	// its role still surface, so a chain is not silently broken; only the snippet is
+	// absent-because-tiered. Distinct from pending (not-yet-computed) and N/A.
+	FieldAbsentTombstoned
 )
 
 func (k FieldKind) String() string {
@@ -33,6 +38,8 @@ func (k FieldKind) String() string {
 		return "absent-not-applicable"
 	case FieldAbsentPending:
 		return "absent-pending"
+	case FieldAbsentTombstoned:
+		return "absent-tombstoned"
 	default:
 		return "unknown"
 	}
@@ -52,3 +59,6 @@ func AbsentNotApplicable[T any]() FieldState[T] { return FieldState[T]{Kind: Fie
 
 // AbsentPending builds a "projection not yet computed" field state.
 func AbsentPending[T any]() FieldState[T] { return FieldState[T]{Kind: FieldAbsentPending} }
+
+// AbsentTombstoned builds a "backing record retention-tiered out" field state.
+func AbsentTombstoned[T any]() FieldState[T] { return FieldState[T]{Kind: FieldAbsentTombstoned} }

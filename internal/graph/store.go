@@ -21,11 +21,12 @@ import (
 type NodeLabel string
 
 const (
-	LabelEntity         NodeLabel = "Entity"
-	LabelClaim          NodeLabel = "Claim"
-	LabelDecision       NodeLabel = "Decision"
-	LabelEpisode        NodeLabel = "Episode"
-	LabelTimelineRecord NodeLabel = "TimelineRecordReference"
+	LabelEntity             NodeLabel = "Entity"
+	LabelClaim              NodeLabel = "Claim"
+	LabelDecision           NodeLabel = "Decision"
+	LabelEpisode            NodeLabel = "Episode"
+	LabelTimelineRecord     NodeLabel = "TimelineRecordReference"
+	LabelConsolidatedMemory NodeLabel = "ConsolidatedMemory" // Phase 5 consolidation projection (§5.6)
 )
 
 // EdgeType enumerates graph edge kinds (design §10.3).
@@ -39,6 +40,10 @@ const (
 	EdgeBackReference EdgeType = "back_references"
 	EdgeCauses        EdgeType = "causes"
 	EdgeDependsOn     EdgeType = "depends_on"
+	// Phase 5 consolidation edges (§5.6): a ConsolidatedMemory belongs_to its
+	// Episode and expands_on the pivotal turns / prior consolidated memory it distils.
+	EdgeBelongsToEpisode EdgeType = "belongs_to_episode"
+	EdgeExpandsOn        EdgeType = "expands_on"
 )
 
 // Anchored is the temporal-anchor invariant every node and edge MUST carry (design
