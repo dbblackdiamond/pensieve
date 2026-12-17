@@ -47,8 +47,8 @@ func runReembed(f *reembedFlags) error {
 	if cfg.PostgresConnStr == "" {
 		return fmt.Errorf("reembed: PENSIEVE_POSTGRES_CONNSTR is required")
 	}
-	if cfg.EmbeddingAddr == "" {
-		return fmt.Errorf("reembed: PENSIEVE_EMBEDDING_ADDR is required (the real embedder)")
+	if cfg.EmbeddingBaseURL == "" {
+		return fmt.Errorf("reembed: PENSIEVE_EMBEDDING_BASE_URL is required (the real embedder)")
 	}
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, cfg.PostgresConnStr)
@@ -64,11 +64,10 @@ func runReembed(f *reembedFlags) error {
 	}
 	semanticStore := pgvector.New(pool)
 
-	embedder, embClose, err := newEmbedder(ctx, cfg)
+	embedder, err := newEmbedder(cfg)
 	if err != nil {
 		return err
 	}
-	defer embClose()
 
 	// Re-arm the failed records: failed -> pending so ListPending(vector) returns them.
 	tag, err := pool.Exec(ctx, `

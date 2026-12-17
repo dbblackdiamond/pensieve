@@ -4,13 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Current State
 
-This is a **greenfield repository**. The only substantive content is the architecture spec at `docs/Pensieve design v2.md`. There is **no Go code, `go.mod`, or migrations yet.**
-
 Two sources govern all implementation work:
-1. **`docs/Pensieve design v2.md`** — *what* to build (the domain: a timeseries-native episodic memory system). Read it in full; it contains the canonical schemas, table names, and invariants.
-2. **The blueprint in Part 2 below** — *how* to build it: project structure, package layout, interface-driven design, local/dev mode duality, migration system, config conventions, and engineering workflow. When in doubt about layout, naming, or tooling, **follow that blueprint.**
+1. **`docs/Pensieve design v2.md`** — *what* to build (the domain: a timeseries-native episodic memory system). Read it in full; it contains the canonical schemas, table names, and invariants. Per-phase specs live in `docs/specs/`.
+2. **The blueprint in Part 2 below** — *how* to build it: project structure, package layout, interface-driven design, local/dev mode duality, migration system, config conventions, and engineering workflow. When in doubt about layout, naming, or tooling, **find the equivalent existing package in this repo and follow that pattern.**
 
-When asked to "build"/"run"/"test" there is nothing to invoke yet — the first task is scaffolding (`go mod init github.com/dbblackdiamond/pensieve`, a `makefile`, `cmd/pensieve/pensieve.go`, `internal/cli`) following the blueprint described below.
+Build, run and test through the `makefile` (`make help` lists every target): `make build`, `make test`, `make local`, `make dev`.
 
 ---
 

@@ -2,7 +2,7 @@
 // OpenAI Chat Completions API — vLLM, Ollama (its /v1 OpenAI-compat surface),
 // LM Studio, OpenAI itself, or any compatible gateway. It is the real-model
 // counterpart of the deterministic stub extractor, the structured-extraction
-// analog of embedd's embeddingsvc: a driven adapter behind the
+// analog of embedd's openai embedder: a driven adapter behind the
 // enrichment.Extractor port, so the daemon never knows which extractor it has.
 //
 // It is deliberately NOT tied to any vendor SDK — it speaks the

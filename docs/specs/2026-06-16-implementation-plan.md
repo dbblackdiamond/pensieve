@@ -381,7 +381,8 @@ in `cli/{local,dev}.go`; **redpanda adapter ⏳ carried forward** (memq runs bot
 dep deferred until a multi-process queue is needed).
 **External ANN `MemoryVector` schema ⏳ deferred (sequenced after MVP):** P2-9 `MemoryVector` message + RPCs
 in the vector service's API · P2-10 vector-service reader/writer + filter whitelist (time/participant/
-conversation) · P2-11 vector-service gRPC wiring · P2-12 pensieve `SemanticStore` adapter + contract suite + recluster-on-reembed pass.
+conversation) · P2-11 vector-service gRPC wiring · P2-12 pensieve `SemanticStore` adapter + contract suite +
+recluster-on-reembed pass.
 
 **Carried forward:** redpanda queue adapter (P2-8); sqlite `EpisodeStore`/`SemanticStore` adapters; ANN index
 (fixed-dim pgvector column + ivfflat/hnsw) — MVP uses exact KNN; real embedding model in `make dev` (stub for

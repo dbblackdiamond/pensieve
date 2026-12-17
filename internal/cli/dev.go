@@ -2,16 +2,10 @@ package cli
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/credentials/insecure"
-
-	embeddingpb "example.com/embedding/v1alpha1"
 
 	"github.com/dbblackdiamond/pensieve/internal/beliefd"
 	"github.com/dbblackdiamond/pensieve/internal/beliefd/supersession"
@@ -23,7 +17,7 @@ import (
 	consolidatellm "github.com/dbblackdiamond/pensieve/internal/consolidated/summarizer/llm"
 	consolidatestub "github.com/dbblackdiamond/pensieve/internal/consolidated/summarizer/stub"
 	"github.com/dbblackdiamond/pensieve/internal/embedd"
-	"github.com/dbblackdiamond/pensieve/internal/embedd/embedder/embeddingsvc"
+	"github.com/dbblackdiamond/pensieve/internal/embedd/embedder/openai"
 	"github.com/dbblackdiamond/pensieve/internal/embedd/embedder/stub"
 	"github.com/dbblackdiamond/pensieve/internal/enrichd"
 	"github.com/dbblackdiamond/pensieve/internal/enrichd/extractor/llm"
@@ -99,11 +93,10 @@ func runDev() error {
 	defer graphClose()
 	q := memq.New()
 
-	embedder, embClose, err := newEmbedder(ctx, cfg)
+	embedder, err := newEmbedder(cfg)
 	if err != nil {
 		return err
 	}
-	defer embClose()
 
 	ingest := ingestd.New(ingestd.Config{Ledger: ledger, Processing: procStore, Queue: q})
 	svc := memoryapi.New(ingest, ledger)
@@ -244,41 +237,28 @@ func newSummarizer(cfg *Config) consolidated.Summarizer {
 	return s
 }
 
-// newEmbedder selects the embedding backend: the real embedding service when
-// PENSIEVE_EMBEDDING_ADDR is set, otherwise the deterministic stub (which keeps the
-// dev path runnable without the service). The returned close func releases any
-// gRPC connection.
-func newEmbedder(ctx context.Context, cfg *Config) (embedd.Embedder, func(), error) {
+// newEmbedder selects the embedding backend: an OpenAI-compatible embeddings
+// endpoint (Ollama / vLLM / OpenAI) when PENSIEVE_EMBEDDING_BASE_URL is set, otherwise
+// the deterministic stub (which keeps the dev path runnable without a model). Unlike
+// the extractor, a misconfigured embedder fails startup: silently falling back to
+// stub vectors would pollute the semantic store.
+func newEmbedder(cfg *Config) (embedd.Embedder, error) {
 	log := logging.Logger()
-	if cfg.EmbeddingAddr == "" {
-		log.Info("embedder: stub (PENSIEVE_EMBEDDING_ADDR unset)", "dim", cfg.EmbeddingDim)
-		return stub.New(cfg.EmbeddingDim), func() {}, nil
+	if cfg.EmbeddingBaseURL == "" {
+		log.Info("embedder: stub (PENSIEVE_EMBEDDING_BASE_URL unset)", "dim", cfg.EmbeddingDim)
+		return stub.New(cfg.EmbeddingDim), nil
 	}
-	// TLS uses the hostname in EmbeddingAddr as the server name. TODO: add a
-	// ServerName / custom-CA override when the endpoint is an IP or LB name that
-	// doesn't match the certificate, or when mutual TLS is required.
-	creds := credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12})
-	if cfg.EmbeddingInsecure {
-		creds = insecure.NewCredentials()
-	}
-	// grpc.NewClient is non-blocking: a bad address/options errors here, but a
-	// connection failure surfaces on the first RPC (the ListModels call in New).
-	conn, err := grpc.NewClient(cfg.EmbeddingAddr, grpc.WithTransportCredentials(creds))
+	e, err := openai.New(openai.Config{
+		BaseURL:   cfg.EmbeddingBaseURL,
+		Model:     cfg.EmbeddingModel,
+		APIKey:    cfg.EmbeddingAPIKey,
+		MaxTokens: cfg.EmbeddingMaxTokens,
+	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("dev: configure embedding client %q: %w", cfg.EmbeddingAddr, err)
+		return nil, fmt.Errorf("dev: embedder: %w", err)
 	}
-	// The same gRPC connection serves the Tokenizer service, so Embed splits long text
-	// by ACTUAL model tokens (exact) instead of a character estimate.
-	tokenizer := embeddingsvc.NewGRPCTokenizer(embeddingpb.NewTokenizerClient(conn))
-	e, err := embeddingsvc.New(ctx, embeddingpb.NewEmbeddingClient(conn), cfg.EmbeddingModel,
-		embeddingsvc.WithMaxTokens(cfg.EmbeddingMaxTokens),
-		embeddingsvc.WithTokenizer(tokenizer))
-	if err != nil {
-		_ = conn.Close()
-		return nil, nil, fmt.Errorf("dev: embedding service: %w", err)
-	}
-	log.Info("embedder: embedding service", "addr", cfg.EmbeddingAddr, "model", e.ModelVersion(), "max_tokens", cfg.EmbeddingMaxTokens)
-	return e, func() { _ = conn.Close() }, nil
+	log.Info("embedder: OpenAI-compatible", "base_url", cfg.EmbeddingBaseURL, "model", e.ModelVersion(), "max_tokens", cfg.EmbeddingMaxTokens)
+	return e, nil
 }
 
 // newExtractor selects the enrichd extraction backend: the real OpenAI-compatible

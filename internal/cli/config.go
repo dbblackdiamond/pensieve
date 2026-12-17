@@ -62,22 +62,21 @@ type Config struct {
 	QuestDBConnStr string
 	// EmbeddingDim is the stub embedder vector dimension (PENSIEVE_EMBEDDING_DIM).
 	EmbeddingDim int
-	// EmbeddingAddr is the embedding-service gRPC endpoint
-	// (PENSIEVE_EMBEDDING_ADDR). When set (dev mode), the real embedding service is
-	// used; when empty, the deterministic stub embedder is used.
-	EmbeddingAddr string
+	// EmbeddingBaseURL is the OpenAI-compatible embeddings API root, e.g.
+	// http://localhost:11434/v1 (PENSIEVE_EMBEDDING_BASE_URL). When set (dev mode), the
+	// real embedder is used; when empty, the deterministic stub embedder is used.
+	EmbeddingBaseURL string
 	// EmbeddingModel is the embedding model to request (PENSIEVE_EMBEDDING_MODEL).
-	// Empty means use the service's advertised default model.
+	// Required when EmbeddingBaseURL is set.
 	EmbeddingModel string
+	// EmbeddingAPIKey is the optional bearer token for the embeddings endpoint
+	// (PENSIEVE_EMBEDDING_API_KEY).
+	EmbeddingAPIKey string
 	// EmbeddingMaxTokens is the embedding model's maximum input context in tokens
 	// (PENSIEVE_EMBEDDING_MAX_TOKENS, default 512). Text longer than this is split
 	// into chunks that each fit, embedded, and mean-pooled into one record vector —
 	// so a long turn no longer fails the model's context limit.
 	EmbeddingMaxTokens int
-	// EmbeddingInsecure uses a plaintext gRPC connection to the embedding service
-	// (PENSIEVE_EMBEDDING_INSECURE, default true). Set to false to use TLS when the
-	// service is reached across a network boundary (staging/prod).
-	EmbeddingInsecure bool
 	// EpisodeIdleTimeout is the inactivity threshold that both starts a new
 	// episode on a temporal gap and makes an open episode soft-closable
 	// (PENSIEVE_EPISODE_IDLE_TIMEOUT, a Go duration string).
@@ -133,10 +132,10 @@ func LoadConfig() *Config {
 		PostgresConnStr:    os.Getenv("PENSIEVE_POSTGRES_CONNSTR"),
 		QuestDBConnStr:     os.Getenv("PENSIEVE_QUESTDB_CONNSTR"),
 		EmbeddingDim:       envInt("PENSIEVE_EMBEDDING_DIM", 384),
-		EmbeddingAddr:      os.Getenv("PENSIEVE_EMBEDDING_ADDR"),
+		EmbeddingBaseURL:   os.Getenv("PENSIEVE_EMBEDDING_BASE_URL"),
 		EmbeddingModel:     os.Getenv("PENSIEVE_EMBEDDING_MODEL"),
+		EmbeddingAPIKey:    os.Getenv("PENSIEVE_EMBEDDING_API_KEY"),
 		EmbeddingMaxTokens: envInt("PENSIEVE_EMBEDDING_MAX_TOKENS", 512),
-		EmbeddingInsecure:  envBool("PENSIEVE_EMBEDDING_INSECURE", true),
 		EpisodeIdleTimeout: envDuration("PENSIEVE_EPISODE_IDLE_TIMEOUT", 30*time.Minute),
 		ExtractBaseURL:     os.Getenv("PENSIEVE_EXTRACT_BASE_URL"),
 		ExtractModel:       os.Getenv("PENSIEVE_EXTRACT_MODEL"),
@@ -151,15 +150,6 @@ func LoadConfig() *Config {
 		SupersessionDecider: envOr("PENSIEVE_SUPERSESSION_DECIDER", "deterministic"),
 		Summarizer:          envOr("PENSIEVE_SUMMARIZER", "stub"),
 	}
-}
-
-func envBool(key string, def bool) bool {
-	if v := os.Getenv(key); v != "" {
-		if b, err := strconv.ParseBool(v); err == nil {
-			return b
-		}
-	}
-	return def
 }
 
 func envInt(key string, def int) int {

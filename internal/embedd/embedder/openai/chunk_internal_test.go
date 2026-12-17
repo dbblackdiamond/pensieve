@@ -1,4 +1,4 @@
-package embeddingsvc
+package openai
 
 import (
 	"math"
